@@ -22,6 +22,7 @@ class AppSettings(BaseModel):
     rules_path: Path = ROOT_DIR / "configs" / "rules.example.json"
     work_dir: Path = ROOT_DIR / "tmp" / "work"
     use_mock_l2: bool = True
+    enable_embedded_worker: bool = True
     webhook_secret: str | None = None
 
     @classmethod
@@ -33,6 +34,9 @@ class AppSettings(BaseModel):
             "true",
             "yes",
         }
+        embedded_worker = os.getenv(
+            "OPENGUARD_ENABLE_EMBEDDED_WORKER", "true"
+        ).strip().lower() in {"1", "true", "yes"}
         return cls(
             broker_backend=broker,
             kafka_bootstrap_servers=os.getenv(
@@ -47,5 +51,6 @@ class AppSettings(BaseModel):
             ),
             work_dir=Path(os.getenv("OPENGUARD_WORK_DIR", str(ROOT_DIR / "tmp" / "work"))),
             use_mock_l2=use_mock,
+            enable_embedded_worker=embedded_worker,
             webhook_secret=os.getenv("OPENGUARD_WEBHOOK_SECRET") or None,
         )

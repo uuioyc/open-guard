@@ -80,14 +80,18 @@ class KafkaTaskBroker(BaseTaskBroker):
             value=json.dumps(event, ensure_ascii=False).encode("utf-8"),
         )
 
-    async def start(self, handler: JobHandler) -> None:
+    async def start(
+        self,
+        handler: JobHandler,
+        queues: tuple[QueueName, ...] = ("audit.fast", "audit.heavy"),
+    ) -> None:
         if self._running:
             return
         await self._ensure_producer()
 
         if not self._consumers:
             _, AIOKafkaConsumer = self._import_aiokafka()
-            for topic in ("audit.fast", "audit.heavy"):
+            for topic in queues:
                 consumer = AIOKafkaConsumer(
                     topic,
                     bootstrap_servers=self.bootstrap_servers,
@@ -100,6 +104,8 @@ class KafkaTaskBroker(BaseTaskBroker):
 
         self._running = True
         for topic, consumer in self._consumers.items():
+            if topic not in queues:
+                continue
             worker = asyncio.create_task(
                 self._consume_loop(topic, consumer, handler),
                 name=f"kafka-worker-{topic}",

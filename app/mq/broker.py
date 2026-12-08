@@ -38,8 +38,12 @@ class BaseTaskBroker(ABC):
         """生产者：把审核任务投递到指定队列（audit.fast 或 audit.heavy）。"""
 
     @abstractmethod
-    async def start(self, handler: JobHandler) -> None:
-        """启动后台消费者 Worker。"""
+    async def start(
+        self,
+        handler: JobHandler,
+        queues: tuple[QueueName, ...] = ("audit.fast", "audit.heavy"),
+    ) -> None:
+        """启动后台消费者 Worker（支持只订阅指定队列实现物理隔离）。"""
 
     @abstractmethod
     async def stop(self) -> None:
@@ -65,11 +69,15 @@ class InMemoryTaskBroker(BaseTaskBroker):
     async def publish(self, job: AuditJob) -> None:
         await self._queues[job.queue].put(job)
 
-    async def start(self, handler: JobHandler) -> None:
+    async def start(
+        self,
+        handler: JobHandler,
+        queues: tuple[QueueName, ...] = ("audit.fast", "audit.heavy"),
+    ) -> None:
         if self._running:
             return
         self._running = True
-        for queue_name in ("audit.fast", "audit.heavy"):
+        for queue_name in queues:
             worker = asyncio.create_task(
                 self._consume_loop(queue_name, handler),
                 name=f"worker-{queue_name}",

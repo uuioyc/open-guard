@@ -102,7 +102,7 @@ services:
     mem_limit: 384m
     restart: unless-stopped
 
-  # ---------- 生产版 API（连 PostgreSQL + Kafka） ----------
+  # ---------- 生产版 API 网关（纯接收请求 + 投递 Kafka，不混跑重计算） ----------
   api-prod:
     build:
       context: .
@@ -119,6 +119,7 @@ services:
         condition: service_healthy
     environment:
       OPENGUARD_BROKER: kafka
+      OPENGUARD_ENABLE_EMBEDDED_WORKER: "false"
       OPENGUARD_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
       OPENGUARD_DATABASE_URL: postgresql://${POSTGRES_USER:-openguard}:${POSTGRES_PASSWORD:-openguard123}@postgres:5432/${POSTGRES_DB:-openguard}
       OPENGUARD_RULES_PATH: /app/configs/rules.example.json
@@ -127,10 +128,71 @@ services:
       OPENGUARD_LLM_API_KEY: ${OPENGUARD_LLM_API_KEY:-}
       OPENGUARD_LLM_BASE_URL: ${OPENGUARD_LLM_BASE_URL:-https://api.openai.com/v1}
       OPENGUARD_LLM_MODEL: ${OPENGUARD_LLM_MODEL:-gpt-4o-mini}
+      OPENGUARD_WEBHOOK_SECRET: ${OPENGUARD_WEBHOOK_SECRET:-}
     volumes:
       - openguard_prod_work:/data
       - ./configs:/app/configs:ro
-    mem_limit: 1500m
+    mem_limit: 512m
+    restart: unless-stopped
+
+  # ---------- 独立快车道 Worker（专职消费 audit.fast，支持 --scale worker-fast=2 水平扩容） ----------
+  worker-fast:
+    build:
+      context: .
+      args:
+        PIP_INDEX_URL: ${PIP_INDEX_URL:-}
+    profiles: ["prod"]
+    command: ["python", "-m", "app.workers.runner", "--queues", "audit.fast"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    environment:
+      OPENGUARD_BROKER: kafka
+      OPENGUARD_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      OPENGUARD_DATABASE_URL: postgresql://${POSTGRES_USER:-openguard}:${POSTGRES_PASSWORD:-openguard123}@postgres:5432/${POSTGRES_DB:-openguard}
+      OPENGUARD_RULES_PATH: /app/configs/rules.example.json
+      OPENGUARD_WORK_DIR: /data/work
+      OPENGUARD_USE_MOCK_L2: ${OPENGUARD_USE_MOCK_L2:-true}
+      OPENGUARD_LLM_API_KEY: ${OPENGUARD_LLM_API_KEY:-}
+      OPENGUARD_LLM_BASE_URL: ${OPENGUARD_LLM_BASE_URL:-https://api.openai.com/v1}
+      OPENGUARD_LLM_MODEL: ${OPENGUARD_LLM_MODEL:-gpt-4o-mini}
+      OPENGUARD_WEBHOOK_SECRET: ${OPENGUARD_WEBHOOK_SECRET:-}
+    volumes:
+      - openguard_prod_work:/data
+      - ./configs:/app/configs:ro
+    mem_limit: 512m
+    restart: unless-stopped
+
+  # ---------- 独立重任务 Worker（专职消费 audit.heavy 音视频，与快车道物理隔离，可单独扩容） ----------
+  worker-heavy:
+    build:
+      context: .
+      args:
+        PIP_INDEX_URL: ${PIP_INDEX_URL:-}
+    profiles: ["prod"]
+    command: ["python", "-m", "app.workers.runner", "--queues", "audit.heavy"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    environment:
+      OPENGUARD_BROKER: kafka
+      OPENGUARD_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      OPENGUARD_DATABASE_URL: postgresql://${POSTGRES_USER:-openguard}:${POSTGRES_PASSWORD:-openguard123}@postgres:5432/${POSTGRES_DB:-openguard}
+      OPENGUARD_RULES_PATH: /app/configs/rules.example.json
+      OPENGUARD_WORK_DIR: /data/work
+      OPENGUARD_USE_MOCK_L2: ${OPENGUARD_USE_MOCK_L2:-true}
+      OPENGUARD_LLM_API_KEY: ${OPENGUARD_LLM_API_KEY:-}
+      OPENGUARD_LLM_BASE_URL: ${OPENGUARD_LLM_BASE_URL:-https://api.openai.com/v1}
+      OPENGUARD_LLM_MODEL: ${OPENGUARD_LLM_MODEL:-gpt-4o-mini}
+      OPENGUARD_WEBHOOK_SECRET: ${OPENGUARD_WEBHOOK_SECRET:-}
+    volumes:
+      - openguard_prod_work:/data
+      - ./configs:/app/configs:ro
+    mem_limit: 1g
     restart: unless-stopped
 
 volumes:

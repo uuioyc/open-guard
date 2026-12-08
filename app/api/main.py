@@ -24,6 +24,7 @@ from app.core.rules import KeywordRule, RulesConfig
 from app.core.webhook import WebhookNotifier
 from app.mq import AuditJob, BaseTaskBroker, QueueName, create_broker
 from app.storage import AuditTaskRecord, BaseAuditRepository, TaskStatus, create_repository
+from app.workers import AuditJobProcessor
 
 UPLOAD_CHUNK_BYTES = 1024 * 1024  # 每次流式读取 1MB，防止大视频撑爆内存
 
@@ -56,45 +57,21 @@ def create_app(
         rules_path=effective_rules, use_mock_l2=effective_mock_l2
     )
     notifier = webhook_notifier or WebhookNotifier(secret=cfg.webhook_secret)
-
-    async def process_job(job: AuditJob) -> None:
-        """后台异步队列消费者：从 MQ 拉取任务 -> 调漏斗流水线 -> 审核报告落库 -> 广播/Webhook回调。"""
-        await repo.mark_running(job.task_id)
-        try:
-            report = await pipeline.moderate(
-                payload=job.payload,
-                work_dir=effective_work / job.task_id,
-                scene=job.scene,
-                force_deep=job.force_deep,
-            )
-            await repo.complete_task(
-                task_id=job.task_id,
-                report=report,
-                rules_version=pipeline.rules_version,
-            )
-            event = {
-                "event": "audit.completed",
-                "task_id": job.task_id,
-                "scene": job.scene,
-                "action": report.action.value,
-                "risk_score": report.risk_score,
-                "summary": report.summary,
-                "stages_executed": report.stages_executed,
-                "rules_version": pipeline.rules_version,
-            }
-            if hasattr(broker, "publish_event"):
-                await broker.publish_event(event)
-            if job.callback_url:
-                await notifier.notify(job.callback_url, event)
-        except Exception as exc:
-            await repo.fail_task(job.task_id, str(exc))
-            raise
+    processor = AuditJobProcessor(
+        pipeline=pipeline,
+        repo=repo,
+        broker=broker,
+        work_dir=effective_work,
+        notifier=notifier,
+    )
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         effective_work.mkdir(parents=True, exist_ok=True)
         await repo.init_db()
-        await broker.start(process_job)
+        # 分布式生产模式下可设 OPENGUARD_ENABLE_EMBEDDED_WORKER=false，由独立 worker 容器专职消费 Kafka
+        if cfg.enable_embedded_worker:
+            await broker.start(processor.handle)
         yield
         await broker.stop()
 
