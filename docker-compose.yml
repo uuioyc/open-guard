@@ -12,11 +12,14 @@
 services:
   # ---------- 轻享版 API（单容器即用） ----------
   api-lite:
-    build: .
+    build:
+      context: .
+      args:
+        PIP_INDEX_URL: ${PIP_INDEX_URL:-}
     container_name: openguard-api-lite
     profiles: ["lite"]
     ports:
-      - "8000:8000"
+      - "${OPENGUARD_PORT:-8000}:8000"
     environment:
       OPENGUARD_BROKER: memory
       OPENGUARD_DATABASE_URL: sqlite:////data/openguard.db
@@ -101,11 +104,14 @@ services:
 
   # ---------- 生产版 API（连 PostgreSQL + Kafka） ----------
   api-prod:
-    build: .
+    build:
+      context: .
+      args:
+        PIP_INDEX_URL: ${PIP_INDEX_URL:-}
     container_name: openguard-api-prod
     profiles: ["prod"]
     ports:
-      - "8000:8000"
+      - "${OPENGUARD_PORT:-8000}:8000"
     depends_on:
       postgres:
         condition: service_healthy

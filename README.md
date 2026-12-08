@@ -1,5 +1,9 @@
 # OpenGuard · 开源全模态内容安全审核平台
 
+[![CI](https://github.com/uuioyc/open-guard/actions/workflows/ci.yml/badge.svg)](https://github.com/uuioyc/open-guard/actions/workflows/ci.yml)
+[![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+
 > 无论输入是**纯文本、嵌套 JSON、图片、动图 GIF、音频还是视频**，自动递归拆包、多级漏斗风控、精准定位违规来源并打通人审数据飞轮的开源内容安全引擎。
 
 ---
