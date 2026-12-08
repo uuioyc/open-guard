@@ -1,0 +1,49 @@
+{
+  "version": "example-1.0.0",
+  "keywords": [
+    {
+      "word": "测试高危词",
+      "category": "demo_high_risk",
+      "score": 0.98,
+      "reason": "命中示例高危规则（仅用于本地功能演示）"
+    },
+    {
+      "word": "加微信",
+      "category": "ads_contact",
+      "score": 0.55,
+      "reason": "命中示例灰区引流词（需结合上下文复判）"
+    },
+    {
+      "word": "vx:",
+      "category": "ads_contact",
+      "score": 0.55,
+      "reason": "命中示例灰区联系方式（需结合上下文复判）"
+    },
+    {
+      "word": "看主页",
+      "category": "ads_contact",
+      "score": 0.55,
+      "reason": "命中示例灰区引导词（需结合上下文复判）"
+    }
+  ],
+  "whitelist_phrases": [
+    "官方反诈提醒",
+    "防骗科普"
+  ],
+  "blocked_domains": [
+    "blocked-demo.example.com"
+  ],
+  "blacklisted_hashes": {},
+  "scene_thresholds": {
+    "public_feed": {
+      "block": 0.85,
+      "review": 0.65,
+      "throttle": 0.45
+    },
+    "private_chat": {
+      "block": 0.95,
+      "review": 0.80,
+      "throttle": 0.65
+    }
+  }
+}

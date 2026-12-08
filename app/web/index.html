@@ -1,0 +1,488 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OpenGuard · 全模态内容安全审核工作台</title>
+  <style>
+    :root {
+      --bg: #0b1020;
+      --panel: #131b31;
+      --panel-2: #192440;
+      --border: #263459;
+      --text: #e6edf7;
+      --muted: #93a4c7;
+      --accent: #4f7cff;
+      --accent-hover: #3d68e8;
+      --pass: #16a34a;
+      --throttle: #d97706;
+      --review: #7c3aed;
+      --block: #dc2626;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 14px 28px;
+      background: var(--panel);
+      border-bottom: 1px solid var(--border);
+      position: sticky;
+      top: 0;
+      z-index: 10;
+    }
+    .brand { display: flex; align-items: center; gap: 12px; }
+    .logo {
+      width: 34px; height: 34px; border-radius: 10px;
+      background: linear-gradient(135deg, #4f7cff, #7c3aed);
+      display: grid; place-items: center; font-weight: 800; font-size: 16px;
+    }
+    .brand h1 { margin: 0; font-size: 18px; letter-spacing: 0.2px; }
+    .brand span { font-size: 12px; color: var(--muted); }
+    .status-pill {
+      display: flex; align-items: center; gap: 10px; font-size: 12px; color: var(--muted);
+    }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--pass); display: inline-block; }
+    .tabs {
+      display: flex; gap: 8px; padding: 14px 28px 0;
+      border-bottom: 1px solid var(--border); background: #0f1629;
+    }
+    .tab-btn {
+      padding: 10px 18px; border: none; background: transparent; color: var(--muted);
+      cursor: pointer; font-size: 14px; font-weight: 600;
+      border-bottom: 2px solid transparent; transition: all 0.15s;
+    }
+    .tab-btn.active { color: #fff; border-bottom-color: var(--accent); }
+    main { max-width: 1280px; margin: 22px auto; padding: 0 24px 48px; }
+    .tab-pane { display: none; }
+    .tab-pane.active { display: block; }
+    .grid-2 { display: grid; grid-template-columns: 1fr 1.15fr; gap: 20px; }
+    @media (max-width: 960px) { .grid-2 { grid-template-columns: 1fr; } }
+    .card {
+      background: var(--panel); border: 1px solid var(--border);
+      border-radius: 12px; padding: 18px 20px;
+    }
+    .card h2 { margin: 0 0 12px; font-size: 15px; color: #fff; }
+    .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; }
+    textarea, input[type="text"], select {
+      width: 100%; background: #0c1224; color: var(--text);
+      border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px;
+    }
+    textarea { min-height: 160px; resize: vertical; }
+    select { width: auto; font-family: inherit; }
+    .btn {
+      padding: 8px 14px; border-radius: 8px; border: 1px solid var(--border);
+      background: var(--panel-2); color: var(--text); cursor: pointer; font-size: 13px; font-weight: 600;
+    }
+    .btn:hover { filter: brightness(1.12); }
+    .btn-primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+    .btn-danger { background: var(--block); border-color: var(--block); color: #fff; }
+    .btn-success { background: var(--pass); border-color: var(--pass); color: #fff; }
+    .btn-sm { padding: 5px 10px; font-size: 12px; }
+    .dropzone {
+      border: 1.5px dashed var(--border); border-radius: 10px; padding: 16px;
+      text-align: center; color: var(--muted); cursor: pointer; margin-top: 10px;
+      background: #0d1428; transition: border-color 0.15s;
+    }
+    .dropzone:hover { border-color: var(--accent); color: var(--text); }
+    .badge {
+      display: inline-block; padding: 3px 10px; border-radius: 999px;
+      font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.4px;
+    }
+    .badge-pass { background: rgba(22,163,74,.2); color: #4ade80; border: 1px solid rgba(22,163,74,.4); }
+    .badge-throttle { background: rgba(217,119,6,.2); color: #fbbf24; border: 1px solid rgba(217,119,6,.4); }
+    .badge-review { background: rgba(124,58,237,.25); color: #c4b5fd; border: 1px solid rgba(124,58,237,.5); }
+    .badge-block { background: rgba(220,38,38,.2); color: #f87171; border: 1px solid rgba(220,38,38,.45); }
+    .funnel-chip {
+      display: inline-block; padding: 2px 8px; border-radius: 6px;
+      background: #1e2d52; color: #93c5fd; font-size: 12px; font-weight: 700; margin-right: 4px;
+    }
+    .hit-item {
+      background: #10172b; border-left: 3px solid var(--block);
+      padding: 10px 12px; border-radius: 6px; margin-bottom: 8px; font-size: 13px;
+    }
+    .tree-box {
+      background: #0a0f1f; border: 1px solid var(--border); border-radius: 8px;
+      padding: 12px; font-family: ui-monospace, Consolas, monospace; font-size: 12px;
+      overflow-x: auto; max-height: 300px; overflow-y: auto;
+    }
+    .tree-node { padding: 3px 0; white-space: nowrap; }
+    .mod-tag {
+      display: inline-block; padding: 1px 6px; border-radius: 4px; font-size: 11px;
+      font-weight: 700; background: #22335c; color: #7dd3fc; margin-right: 6px;
+    }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { text-align: left; padding: 10px 8px; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); font-weight: 600; }
+    tr.clickable:hover { background: var(--panel-2); cursor: pointer; }
+    .muted { color: var(--muted); font-size: 12px; }
+    .toast {
+      position: fixed; right: 24px; bottom: 24px; padding: 12px 18px; border-radius: 10px;
+      background: #1e293b; border: 1px solid var(--accent); color: #fff; font-size: 13px;
+      display: none; box-shadow: 0 10px 30px rgba(0,0,0,.45); z-index: 99;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <div class="logo">OG</div>
+      <div>
+        <h1>OpenGuard 内容安全审核工作台</h1>
+        <span>全模态递归拆包 · L0/L1/L2 漏斗风控 · 人审数据飞轮</span>
+      </div>
+    </div>
+    <div class="status-pill">
+      <span class="dot"></span>
+      <span>规则版本: <strong id="hdr-version" style="color:#fff">-</strong></span>
+      <span>|</span>
+      <a href="/docs" target="_blank" style="color:#93c5fd;text-decoration:none;">Swagger API ↗</a>
+    </div>
+  </header>
+
+  <nav class="tabs">
+    <button class="tab-btn active" onclick="switchTab('playground', this)">🧪 全模态在线试审台</button>
+    <button class="tab-btn" onclick="switchTab('review', this)">🛡️ 人工复审台 &amp; 数据飞轮</button>
+    <button class="tab-btn" onclick="switchTab('rules', this)">⚡ 规则热更新中心</button>
+  </nav>
+
+  <main>
+    <!-- TAB 1: 在线试审台 -->
+    <section id="tab-playground" class="tab-pane active">
+      <div class="grid-2">
+        <div class="card">
+          <h2>1. 输入任意文本 / 嵌套 JSON 或上传媒体文件</h2>
+          <div class="row">
+            <span class="muted">快捷示例：</span>
+            <button class="btn btn-sm" onclick="fillSample('normal')">正常帖子</button>
+            <button class="btn btn-sm" onclick="fillSample('evasion')">零宽字对抗</button>
+            <button class="btn btn-sm" onclick="fillSample('gray')">灰区导流(触发L2)</button>
+            <button class="btn btn-sm" onclick="fillSample('whitelist')">反诈白名单</button>
+          </div>
+          <textarea id="payload-input" placeholder='输入任意纯文本或 JSON，例如 {"title": "今天天气真好"}'></textarea>
+
+          <div class="row" style="margin-top:12px;">
+            <label class="muted">业务场景：</label>
+            <select id="scene-select">
+              <option value="public_feed">公域短视频流 (public_feed · 严格)</option>
+              <option value="private_chat">私信会话 (private_chat · 宽松)</option>
+            </select>
+            <label style="font-size:13px;display:flex;align-items:center;gap:5px;cursor:pointer;">
+              <input type="checkbox" id="force-deep" /> 强制 L2 深审
+            </label>
+            <button class="btn btn-primary" onclick="runTextAudit()" style="margin-left:auto;">立即同步审核</button>
+          </div>
+
+          <hr style="border:none;border-top:1px solid var(--border);margin:16px 0;" />
+
+          <h2>或上传图片 / GIF / 音频 / 视频（流式落盘审核）</h2>
+          <div class="dropzone" onclick="document.getElementById('file-input').click()">
+            <input type="file" id="file-input" style="display:none" onchange="onFileSelected(this)" />
+            <div id="file-label">点击选择任意图片 / 动图 / 音频 / 视频文件（支持感知哈希 dHash 检测）</div>
+          </div>
+          <div class="row" style="margin-top:10px;justify-content:flex-end;">
+            <button class="btn btn-primary" onclick="runFileAudit()">上传并同步审核</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>2. 实时审核报告与全模态资产树</h2>
+          <div id="result-area" class="muted">提交左侧内容后，这里将展示处置动作、经过的漏斗层、命中证据和递归拆包资产树。</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: 人工复审台 -->
+    <section id="tab-review" class="tab-pane">
+      <div class="grid-2">
+        <div class="card">
+          <div class="row" style="justify-content:space-between;">
+            <h2 style="margin:0;">审核任务与人工复审队列</h2>
+            <div class="row" style="margin:0;">
+              <select id="filter-action" onchange="loadTasks()">
+                <option value="">全部动作</option>
+                <option value="review">仅待人审 (REVIEW)</option>
+                <option value="block">已拦截 (BLOCK)</option>
+                <option value="throttle">限流 (THROTTLE)</option>
+                <option value="pass">放行 (PASS)</option>
+              </select>
+              <button class="btn btn-sm" onclick="loadTasks()">刷新</button>
+            </div>
+          </div>
+          <table>
+            <thead>
+              <tr><th>Task ID</th><th>动作</th><th>分数</th><th>场景</th><th>摘要</th></tr>
+            </thead>
+            <tbody id="task-tbody">
+              <tr><td colspan="5" class="muted">加载中...</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="card">
+          <h2>人工复审裁决 &amp; 数据飞轮回流</h2>
+          <div id="review-detail" class="muted">点击左侧任意任务查看完整资产树，并可执行「放行」或「确认违规 + 一键入黑库（SHA-256 + 感知哈希 dHash）」。</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: 规则热更新 -->
+    <section id="tab-rules" class="tab-pane">
+      <div class="card">
+        <div class="row" style="justify-content:space-between;">
+          <h2 style="margin:0;">在线规则配置（JSON 热更新 · 无需重启服务）</h2>
+          <div class="row" style="margin:0;">
+            <button class="btn btn-sm" onclick="loadRules()">重新拉取当前规则</button>
+            <button class="btn btn-primary btn-sm" onclick="saveRules()">⚡ 保存并热重载生效</button>
+          </div>
+        </div>
+        <p class="muted" style="margin-top:0;">修改词条、白名单、场景阈值或感知哈希黑库后点击热重载，AC 自动机会在内存中完成双缓冲原子切换。</p>
+        <textarea id="rules-editor" style="min-height:420px;"></textarea>
+      </div>
+    </section>
+  </main>
+
+  <div id="toast" class="toast"></div>
+
+  <script>
+    let selectedFile = null;
+    let currentReviewTaskId = null;
+
+    function esc(str) {
+      return String(str ?? "")
+        .replace(/&/g, "&amp;").replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    }
+
+    function showToast(msg) {
+      const el = document.getElementById("toast");
+      el.textContent = msg;
+      el.style.display = "block";
+      clearTimeout(window._toastTimer);
+      window._toastTimer = setTimeout(() => el.style.display = "none", 3200);
+    }
+
+    function badgeHtml(action) {
+      const a = (action || "pass").toLowerCase();
+      return `<span class="badge badge-${esc(a)}">${esc(a)}</span>`;
+    }
+
+    async function refreshHealth() {
+      const r = await fetch("/health");
+      const d = await r.json();
+      document.getElementById("hdr-version").textContent = d.rules_version;
+    }
+
+    function switchTab(name, btn) {
+      document.querySelectorAll(".tab-pane").forEach(p => p.classList.remove("active"));
+      document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
+      document.getElementById("tab-" + name).classList.add("active");
+      btn.classList.add("active");
+      if (name === "review") loadTasks();
+      if (name === "rules") loadRules();
+    }
+
+    function fillSample(type) {
+      const box = document.getElementById("payload-input");
+      if (type === "normal") {
+        box.value = JSON.stringify({ title: "周末公园拍的风景", comment: "天气真舒服！" }, null, 2);
+      } else if (type === "evasion") {
+        box.value = JSON.stringify({ title: "福利来啦：测\u200b试\u200c高危词 演示" }, null, 2);
+      } else if (type === "gray") {
+        box.value = JSON.stringify({ title: "完整资料私聊加\u200b微\u200c信 ＶＸ：１２３", link: "https://example.com/info" }, null, 2);
+      } else if (type === "whitelist") {
+        box.value = JSON.stringify({ title: "官方反诈提醒：请警惕包含测试高危词的诈骗话术" }, null, 2);
+      }
+    }
+
+    function onFileSelected(input) {
+      selectedFile = input.files[0] || null;
+      document.getElementById("file-label").textContent = selectedFile
+        ? `已选择: ${selectedFile.name} (${(selectedFile.size / 1024).toFixed(1)} KB)`
+        : "点击选择任意图片 / 动图 / 音频 / 视频文件";
+    }
+
+    function renderTree(node, depth = 0) {
+      const indent = "&nbsp;&nbsp;".repeat(depth * 2);
+      const info = [];
+      if (node.normalized_text) info.push(`norm="${esc(node.normalized_text.slice(0, 40))}"`);
+      if (node.metadata && node.metadata.width) info.push(`${node.metadata.width}x${node.metadata.height}`);
+      if (node.metadata && node.metadata.dhash) info.push(`dhash=${esc(node.metadata.dhash)}`);
+      if (node.sha256) info.push(`sha256=${esc(node.sha256.slice(0, 8))}`);
+      if (node.url) info.push(`url=${esc(node.url)}`);
+      let html = `<div class="tree-node">${indent}${depth > 0 ? "└─ " : ""}<span class="mod-tag">${esc(node.modality)}</span><strong>${esc(node.source_path)}</strong> <span class="muted">${info.join(" · ")}</span></div>`;
+      for (const ch of (node.children || [])) {
+        html += renderTree(ch, depth + 1);
+      }
+      return html;
+    }
+
+    function renderReport(containerId, taskId, report) {
+      const stages = (report.stages_executed || []).map(s => `<span class="funnel-chip">${esc(s)}</span>`).join("→ ");
+      const hitsHtml = (report.hits && report.hits.length)
+        ? report.hits.map(h => `
+            <div class="hit-item">
+              <div><strong>[${esc(h.tier)} / ${esc(h.detector)}]</strong> 门牌号: <code>${esc(h.source_path)}</code> · 类别: <strong>${esc(h.category)}</strong> (${h.score})</div>
+              <div class="muted" style="margin-top:3px;">${esc(h.reason)}</div>
+            </div>`).join("")
+        : `<div class="muted" style="margin-bottom:12px;">未命中任何风险规则</div>`;
+
+      document.getElementById(containerId).innerHTML = `
+        <div class="row" style="justify-content:space-between;background:#0e1529;padding:12px 14px;border-radius:10px;border:1px solid var(--border);">
+          <div>
+            ${badgeHtml(report.action)}
+            <span style="margin-left:10px;font-size:14px;">综合风险分: <strong>${report.risk_score}</strong></span>
+          </div>
+          <div class="muted">Task: <code>${esc(taskId)}</code></div>
+        </div>
+        <div style="margin:10px 0;">
+          <span class="muted">经过漏斗层：</span>${stages}
+        </div>
+        <div style="margin:10px 0 14px;font-size:13px;"><strong>决策理由：</strong>${esc(report.summary)}</div>
+        <h3 style="font-size:13px;margin:12px 0 8px;color:#cbd5e1;">命中证据</h3>
+        ${hitsHtml}
+        <h3 style="font-size:13px;margin:14px 0 8px;color:#cbd5e1;">递归拆包资产树（Audit Asset Tree）</h3>
+        <div class="tree-box">${renderTree(report.asset_tree)}</div>
+      `;
+    }
+
+    async function runTextAudit() {
+      const raw = document.getElementById("payload-input").value.trim();
+      if (!raw) return showToast("请先输入文本或 JSON");
+      let payload = raw;
+      try { payload = JSON.parse(raw); } catch (_) {}
+
+      const resp = await fetch("/api/v1/moderate/sync", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          payload,
+          scene: document.getElementById("scene-select").value,
+          force_deep: document.getElementById("force-deep").checked,
+        }),
+      });
+      const data = await resp.json();
+      if (!resp.ok) return showToast("审核失败: " + (data.detail || resp.status));
+      renderReport("result-area", data.task_id, data.report);
+      showToast(`审核完成: ${data.report.action.toUpperCase()}`);
+    }
+
+    async function runFileAudit() {
+      if (!selectedFile) return showToast("请先选择一个本地文件");
+      const fd = new FormData();
+      fd.append("file", selectedFile);
+      fd.append("scene", document.getElementById("scene-select").value);
+      fd.append("async_mode", "false");
+
+      const resp = await fetch("/api/v1/moderate/upload", { method: "POST", body: fd });
+      const data = await resp.json();
+      if (!resp.ok) return showToast("上传审核失败: " + (data.detail || resp.status));
+      renderReport("result-area", data.task_id, data.report);
+      showToast(`文件审核完成: ${data.report.action.toUpperCase()}`);
+    }
+
+    async function loadTasks() {
+      const action = document.getElementById("filter-action").value;
+      const qs = action ? `?action=${encodeURIComponent(action)}` : "";
+      const resp = await fetch("/api/v1/tasks" + qs);
+      const list = await resp.json();
+      const tbody = document.getElementById("task-tbody");
+      if (!list.length) {
+        tbody.innerHTML = `<tr><td colspan="5" class="muted">暂无审核记录，先去「在线试审台」提交几条内容吧</td></tr>`;
+        return;
+      }
+      tbody.innerHTML = list.map(t => `
+        <tr class="clickable" onclick="openTaskDetail('${esc(t.task_id)}')">
+          <td><code>${esc(t.task_id.slice(0, 10))}</code></td>
+          <td>${badgeHtml(t.action || "pass")}</td>
+          <td>${t.risk_score ?? "-"}</td>
+          <td class="muted">${esc(t.scene)}</td>
+          <td class="muted">${esc((t.summary || "").slice(0, 32))}</td>
+        </tr>
+      `).join("");
+    }
+
+    async function openTaskDetail(taskId) {
+      currentReviewTaskId = taskId;
+      const resp = await fetch(`/api/v1/tasks/${encodeURIComponent(taskId)}`);
+      const rec = await resp.json();
+      const box = document.getElementById("review-detail");
+      box.innerHTML = `
+        <div id="review-report-inner"></div>
+        <div style="margin-top:16px;padding-top:14px;border-top:1px solid var(--border);">
+          <h3 style="font-size:13px;margin:0 0 10px;color:#fff;">人审处置 &amp; 飞轮回流</h3>
+          <input type="text" id="rev-note" value="人工复审确认违规" placeholder="输入审核备注" style="margin-bottom:8px;" />
+          <input type="text" id="rev-kw" placeholder="可选：顺手沉淀一个新违禁词到 L0 词库" style="margin-bottom:10px;" />
+          <div class="row">
+            <button class="btn btn-success btn-sm" onclick="submitReview('pass', false)">✅ 误杀放行</button>
+            <button class="btn btn-danger btn-sm" onclick="submitReview('block', false)">🚫 确认拦截</button>
+            <button class="btn btn-primary btn-sm" onclick="submitReview('block', true)">🔥 确认违规 + 一键入指纹黑库 (SHA256+dHash)</button>
+          </div>
+        </div>
+      `;
+      if (rec.report) {
+        renderReport("review-report-inner", rec.task_id, rec.report);
+      }
+    }
+
+    async function submitReview(decision, addBlacklist) {
+      if (!currentReviewTaskId) return;
+      const resp = await fetch(`/api/v1/tasks/${encodeURIComponent(currentReviewTaskId)}/review`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          decision,
+          reviewer_note: document.getElementById("rev-note").value || "人工复审",
+          add_media_to_blacklist: addBlacklist,
+          add_keyword: document.getElementById("rev-kw").value.trim() || null,
+        }),
+      });
+      const data = await resp.json();
+      if (!resp.ok) return showToast("提交裁决失败");
+      let msg = `裁决已生效: ${data.final_action.toUpperCase()}`;
+      if (data.added_hashes || data.added_dhashes) {
+        msg += `（已热入黑库: SHA256=${data.added_hashes}, dHash=${data.added_dhashes}）`;
+      }
+      showToast(msg);
+      refreshHealth();
+      loadTasks();
+      openTaskDetail(currentReviewTaskId);
+    }
+
+    async function loadRules() {
+      const resp = await fetch("/api/v1/rules");
+      const data = await resp.json();
+      document.getElementById("rules-editor").value = JSON.stringify(data, null, 2);
+    }
+
+    async function saveRules() {
+      let parsed;
+      try {
+        parsed = JSON.parse(document.getElementById("rules-editor").value);
+      } catch (e) {
+        return showToast("JSON 格式有误: " + e.message);
+      }
+      const resp = await fetch("/api/v1/rules/reload", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(parsed),
+      });
+      const data = await resp.json();
+      if (!resp.ok) return showToast("热重载失败");
+      showToast(`规则热重载成功！版本: ${data.rules_version}（词条 ${data.keyword_count} 条）`);
+      refreshHealth();
+    }
+
+    fillSample("gray");
+    refreshHealth();
+  </script>
+</body>
+</html>

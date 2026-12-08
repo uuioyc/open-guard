@@ -1,0 +1,340 @@
+from __future__ import annotations
+
+import uuid
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
+from fastapi.responses import HTMLResponse
+
+from app.api.schemas import (
+    AsyncModerateRequest,
+    AsyncTaskSubmittedResponse,
+    HealthResponse,
+    ModerateRequest,
+    ReviewDecisionRequest,
+    ReviewDecisionResponse,
+    RulesReloadResponse,
+    SyncModerateResponse,
+)
+from app.core.config import AppSettings
+from app.core.models import Action, Modality
+from app.core.pipeline import ModerationPipeline, create_pipeline_from_file
+from app.core.rules import KeywordRule, RulesConfig
+from app.core.webhook import WebhookNotifier
+from app.mq import AuditJob, BaseTaskBroker, QueueName, create_broker
+from app.storage import AuditTaskRecord, BaseAuditRepository, TaskStatus, create_repository
+
+UPLOAD_CHUNK_BYTES = 1024 * 1024  # 每次流式读取 1MB，防止大视频撑爆内存
+
+
+def create_app(
+    settings: AppSettings | None = None,
+    rules_path: Path | str | None = None,
+    db_path: Path | str | None = None,
+    work_dir: Path | str | None = None,
+    use_mock_l2: bool | None = None,
+    webhook_notifier: WebhookNotifier | None = None,
+) -> FastAPI:
+    """
+    FastAPI 应用工厂函数：
+    - 默认读取环境变量（AppSettings.from_env()），自动装配 SQLite/PostgreSQL 与 内存/Redis MQ
+    - 也允许在单元测试中显式传入临时路径覆盖
+    """
+    cfg = settings or AppSettings.from_env()
+    effective_rules = Path(rules_path) if rules_path is not None else cfg.rules_path
+    effective_db_url = f"sqlite:///{db_path}" if db_path is not None else cfg.database_url
+    effective_work = Path(work_dir) if work_dir is not None else cfg.work_dir
+    effective_mock_l2 = cfg.use_mock_l2 if use_mock_l2 is None else use_mock_l2
+
+    repo: BaseAuditRepository = create_repository(effective_db_url)
+    broker: BaseTaskBroker = create_broker(
+        backend=cfg.broker_backend,
+        kafka_bootstrap_servers=cfg.kafka_bootstrap_servers,
+    )
+    pipeline: ModerationPipeline = create_pipeline_from_file(
+        rules_path=effective_rules, use_mock_l2=effective_mock_l2
+    )
+    notifier = webhook_notifier or WebhookNotifier(secret=cfg.webhook_secret)
+
+    async def process_job(job: AuditJob) -> None:
+        """后台异步队列消费者：从 MQ 拉取任务 -> 调漏斗流水线 -> 审核报告落库 -> 广播/Webhook回调。"""
+        await repo.mark_running(job.task_id)
+        try:
+            report = await pipeline.moderate(
+                payload=job.payload,
+                work_dir=effective_work / job.task_id,
+                scene=job.scene,
+                force_deep=job.force_deep,
+            )
+            await repo.complete_task(
+                task_id=job.task_id,
+                report=report,
+                rules_version=pipeline.rules_version,
+            )
+            event = {
+                "event": "audit.completed",
+                "task_id": job.task_id,
+                "scene": job.scene,
+                "action": report.action.value,
+                "risk_score": report.risk_score,
+                "summary": report.summary,
+                "stages_executed": report.stages_executed,
+                "rules_version": pipeline.rules_version,
+            }
+            if hasattr(broker, "publish_event"):
+                await broker.publish_event(event)
+            if job.callback_url:
+                await notifier.notify(job.callback_url, event)
+        except Exception as exc:
+            await repo.fail_task(job.task_id, str(exc))
+            raise
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        effective_work.mkdir(parents=True, exist_ok=True)
+        await repo.init_db()
+        await broker.start(process_job)
+        yield
+        await broker.stop()
+
+    app = FastAPI(
+        title="OpenGuard 内容安全审核平台",
+        description="开源全模态内容安全引擎（递归拆包 + L0/L1/L2 分级漏斗 + 跨模态策略 + 异步队列）",
+        version="0.1.0",
+        lifespan=lifespan,
+    )
+
+    app.state.settings = cfg
+    app.state.pipeline = pipeline
+    app.state.repo = repo
+    app.state.broker = broker
+
+    @app.get("/", response_class=HTMLResponse, include_in_schema=False)
+    async def web_console() -> HTMLResponse:
+        """可视化 Web 审核工作台入口（浏览器直接打开 http://127.0.0.1:8000/）。"""
+        html_file = Path(__file__).resolve().parents[1] / "web" / "index.html"
+        if not html_file.is_file():
+            return HTMLResponse("<h1>OpenGuard Console not found</h1>", status_code=404)
+        return HTMLResponse(html_file.read_text(encoding="utf-8"))
+
+    @app.get("/health", response_model=HealthResponse, tags=["System"])
+    async def health() -> HealthResponse:
+        dlq = getattr(broker, "dead_letter_queue", [])
+        return HealthResponse(
+            status="ok",
+            rules_version=pipeline.rules_version,
+            dlq_count=len(dlq),
+        )
+
+    @app.post("/api/v1/moderate/sync", response_model=SyncModerateResponse, tags=["Moderation"])
+    async def moderate_sync(req: ModerateRequest) -> SyncModerateResponse:
+        """同步快审接口：适合纯文本、小 JSON，毫秒级返回完整审核报告并落库。"""
+        task_id = uuid.uuid4().hex[:16]
+        await repo.create_task(
+            task_id=task_id, queue="sync", scene=req.scene, status=TaskStatus.RUNNING
+        )
+        try:
+            report = await pipeline.moderate(
+                payload=req.payload,
+                work_dir=effective_work / task_id,
+                scene=req.scene,
+                force_deep=req.force_deep,
+            )
+            await repo.complete_task(task_id, report, pipeline.rules_version)
+        except Exception as exc:
+            await repo.fail_task(task_id, str(exc))
+            raise HTTPException(status_code=500, detail=f"审核执行失败: {exc}") from exc
+
+        return SyncModerateResponse(
+            task_id=task_id,
+            rules_version=pipeline.rules_version,
+            report=report,
+        )
+
+    @app.post(
+        "/api/v1/moderate/async",
+        response_model=AsyncTaskSubmittedResponse,
+        status_code=202,
+        tags=["Moderation"],
+    )
+    async def moderate_async(req: AsyncModerateRequest) -> AsyncTaskSubmittedResponse:
+        """异步审核入口：把任务投递进快/慢队列立刻返回 task_id，后续通过 GET /tasks/{task_id} 查结果。"""
+        task_id = uuid.uuid4().hex[:16]
+        await repo.create_task(
+            task_id=task_id, queue=req.queue, scene=req.scene, status=TaskStatus.PENDING
+        )
+        await broker.publish(
+            AuditJob(
+                task_id=task_id,
+                queue=req.queue,
+                payload=req.payload,
+                scene=req.scene,
+                force_deep=req.force_deep,
+                callback_url=req.callback_url,
+            )
+        )
+        return AsyncTaskSubmittedResponse(
+            task_id=task_id, status=TaskStatus.PENDING, queue=req.queue
+        )
+
+    @app.post("/api/v1/moderate/upload", tags=["Moderation"])
+    async def moderate_upload(
+        file: UploadFile = File(..., description="任意图片 / 音频 / 视频 / JSON / 文本文件"),
+        scene: str = Form("public_feed"),
+        async_mode: bool = Form(True, description="True 走异步重任务队列；False 同步等待结果"),
+        callback_url: str | None = Form(None, description="可选：异步审核完成后的 Webhook 回调地址"),
+    ):
+        """
+        大文件流式上传审核接口：
+        按 1MB 分块流式写入磁盘（防止大视频撑爆 8G 内存），再交由拆包与漏斗引擎审核。
+        """
+        task_id = uuid.uuid4().hex[:16]
+        safe_name = Path(file.filename or "upload.bin").name
+        upload_dir = effective_work / task_id / "uploads"
+        upload_dir.mkdir(parents=True, exist_ok=True)
+        saved_path = upload_dir / safe_name
+
+        with open(saved_path, "wb") as out:
+            while chunk := await file.read(UPLOAD_CHUNK_BYTES):
+                out.write(chunk)
+        await file.close()
+
+        queue_name: QueueName = (
+            "audit.heavy"
+            if saved_path.suffix.lower() in {".mp4", ".mov", ".mkv", ".wav", ".mp3", ".gif"}
+            else "audit.fast"
+        )
+
+        if async_mode:
+            await repo.create_task(
+                task_id=task_id, queue=queue_name, scene=scene, status=TaskStatus.PENDING
+            )
+            await broker.publish(
+                AuditJob(
+                    task_id=task_id,
+                    queue=queue_name,
+                    payload=str(saved_path),
+                    scene=scene,
+                    callback_url=callback_url,
+                )
+            )
+            return AsyncTaskSubmittedResponse(
+                task_id=task_id, status=TaskStatus.PENDING, queue=queue_name
+            )
+
+        await repo.create_task(
+            task_id=task_id, queue="sync_upload", scene=scene, status=TaskStatus.RUNNING
+        )
+        report = await pipeline.moderate(
+            payload=saved_path, work_dir=effective_work / task_id, scene=scene
+        )
+        await repo.complete_task(task_id, report, pipeline.rules_version)
+        return SyncModerateResponse(
+            task_id=task_id, rules_version=pipeline.rules_version, report=report
+        )
+
+    @app.get("/api/v1/tasks/{task_id}", response_model=AuditTaskRecord, tags=["Tasks & Review"])
+    async def get_task(task_id: str) -> AuditTaskRecord:
+        record = await repo.get_task(task_id)
+        if not record:
+            raise HTTPException(status_code=404, detail=f"任务不存在: {task_id}")
+        return record
+
+    @app.get("/api/v1/tasks", response_model=list[AuditTaskRecord], tags=["Tasks & Review"])
+    async def list_tasks(
+        action: Action | None = Query(None, description="按处置动作过滤，如 action=review 查人工复审队列"),
+        limit: int = Query(50, ge=1, le=200),
+    ) -> list[AuditTaskRecord]:
+        return await repo.list_tasks(action=action, limit=limit)
+
+    @app.get("/api/v1/rules", response_model=RulesConfig, tags=["Rules"])
+    async def get_rules() -> RulesConfig:
+        """查看当前生效的风控规则配置（词库、白名单、黑库、场景阈值）。"""
+        return pipeline.current_rules
+
+    @app.post("/api/v1/rules/reload", response_model=RulesReloadResponse, tags=["Rules"])
+    async def reload_rules(new_rules: RulesConfig) -> RulesReloadResponse:
+        pipeline.reload_rules(new_rules)
+        return RulesReloadResponse(
+            ok=True,
+            rules_version=pipeline.rules_version,
+            keyword_count=len(new_rules.keywords),
+            whitelist_count=len(new_rules.whitelist_phrases),
+            blocked_domain_count=len(new_rules.blocked_domains),
+        )
+
+    @app.post(
+        "/api/v1/tasks/{task_id}/review",
+        response_model=ReviewDecisionResponse,
+        tags=["Tasks & Review"],
+    )
+    async def review_task(
+        task_id: str, req: ReviewDecisionRequest
+    ) -> ReviewDecisionResponse:
+        """
+        人工复审裁决 + 数据飞轮闭环：
+        审核员确认违规后，可一键把该内容里的所有图片/音视频指纹（SHA-256 + dHash）
+        或新发现的暗语词条实时回流到 L0 黑库并热生效！
+        """
+        record = await repo.get_task(task_id)
+        if not record:
+            raise HTTPException(status_code=404, detail=f"任务不存在: {task_id}")
+
+        summary = f"[人工复审: {req.decision.value.upper()}] {req.reviewer_note}"
+        await repo.update_review_decision(task_id, req.decision, summary)
+
+        added_hashes = 0
+        added_dhashes = 0
+        added_kw: str | None = None
+        need_reload = False
+        updated_rules = pipeline.current_rules.model_copy(deep=True)
+
+        if req.add_media_to_blacklist and record.report is not None:
+            for node in record.report.asset_tree.flatten():
+                if node.modality in {Modality.IMAGE, Modality.AUDIO, Modality.VIDEO}:
+                    if node.sha256 and node.sha256 not in updated_rules.blacklisted_hashes:
+                        updated_rules.blacklisted_hashes[node.sha256] = req.reviewer_note
+                        added_hashes += 1
+                        need_reload = True
+                    dhash = node.metadata.get("dhash")
+                    if (
+                        node.modality == Modality.IMAGE
+                        and isinstance(dhash, str)
+                        and dhash not in updated_rules.blacklisted_image_dhashes
+                    ):
+                        updated_rules.blacklisted_image_dhashes[dhash] = req.reviewer_note
+                        added_dhashes += 1
+                        need_reload = True
+
+        if req.add_keyword and req.add_keyword.strip():
+            kw = req.add_keyword.strip()
+            updated_rules.keywords.append(
+                KeywordRule(
+                    word=kw,
+                    category="reviewer_added",
+                    score=0.98,
+                    reason=f"人审沉淀规则: {req.reviewer_note}",
+                )
+            )
+            added_kw = kw
+            need_reload = True
+
+        if need_reload:
+            updated_rules.version = f"{updated_rules.version.split('+rev')[0]}+rev-{task_id[:6]}"
+            pipeline.reload_rules(updated_rules)
+
+        return ReviewDecisionResponse(
+            task_id=task_id,
+            final_action=req.decision,
+            summary=summary,
+            added_hashes=added_hashes,
+            added_dhashes=added_dhashes,
+            added_keyword=added_kw,
+            rules_version=pipeline.rules_version,
+        )
+
+    return app
+
+
+app = create_app()

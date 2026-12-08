@@ -1,0 +1,134 @@
+# OpenGuard 单文件多模式部署配置（专为 4核8G 云服务器做过内存限制优化）
+#
+# 1. 轻享体验模式（单容器：内置 FFmpeg + SQLite + 内存双队列，占用 < 500MB）：
+#      docker compose --profile lite up -d --build
+#
+# 2. 生产完整模式（PostgreSQL JSONB + Kafka KRaft 无 Zookeeper + API，总内存 < 3GB）：
+#      docker compose --profile prod up -d --build
+#
+# 3. 生产模式 + Kafka 可视化管理后台（浏览器访问 :8080 看 Topic / 分区 / 死信消息）：
+#      docker compose --profile prod --profile ui up -d --build
+
+services:
+  # ---------- 轻享版 API（单容器即用） ----------
+  api-lite:
+    build: .
+    container_name: openguard-api-lite
+    profiles: ["lite"]
+    ports:
+      - "8000:8000"
+    environment:
+      OPENGUARD_BROKER: memory
+      OPENGUARD_DATABASE_URL: sqlite:////data/openguard.db
+      OPENGUARD_RULES_PATH: /app/configs/rules.example.json
+      OPENGUARD_WORK_DIR: /data/work
+      OPENGUARD_USE_MOCK_L2: ${OPENGUARD_USE_MOCK_L2:-true}
+      OPENGUARD_LLM_API_KEY: ${OPENGUARD_LLM_API_KEY:-}
+      OPENGUARD_LLM_BASE_URL: ${OPENGUARD_LLM_BASE_URL:-https://api.openai.com/v1}
+      OPENGUARD_LLM_MODEL: ${OPENGUARD_LLM_MODEL:-gpt-4o-mini}
+    volumes:
+      - openguard_lite_data:/data
+      - ./configs:/app/configs:ro
+    mem_limit: 1g
+    restart: unless-stopped
+
+  # ---------- 生产模式底座：PostgreSQL 16 (JSONB) ----------
+  postgres:
+    image: postgres:16-alpine
+    container_name: openguard-postgres
+    profiles: ["prod"]
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-openguard}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-openguard123}
+      POSTGRES_DB: ${POSTGRES_DB:-openguard}
+    volumes:
+      - openguard_pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-openguard} -d ${POSTGRES_DB:-openguard}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    mem_limit: 512m
+    restart: unless-stopped
+
+  # ---------- 生产模式底座：Apache Kafka 3.9 (KRaft 单节点，无需 Zookeeper) ----------
+  kafka:
+    image: apache/kafka:3.9.0
+    container_name: openguard-kafka
+    profiles: ["prod"]
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_NUM_PARTITIONS: 3
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+      # 为 4核8G 服务器锁定 JVM 堆内存，避免吃爆内存
+      KAFKA_HEAP_OPTS: "-Xmx512m -Xms256m"
+    volumes:
+      - openguard_kafka_data:/tmp/kraft-combined-logs
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list || exit 1"]
+      interval: 10s
+      timeout: 10s
+      retries: 12
+      start_period: 15s
+    mem_limit: 1g
+    restart: unless-stopped
+
+  # ---------- 可选：Kafka 可视化后台（学习 Topic / 分区 / Offset / 死信队列超好用） ----------
+  kafka-ui:
+    image: provectuslabs/kafka-ui:latest
+    container_name: openguard-kafka-ui
+    profiles: ["ui"]
+    ports:
+      - "8080:8080"
+    depends_on:
+      kafka:
+        condition: service_healthy
+    environment:
+      KAFKA_CLUSTERS_0_NAME: openguard-local
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:9092
+      JAVA_OPTS: "-Xmx256m -Xms128m"
+    mem_limit: 384m
+    restart: unless-stopped
+
+  # ---------- 生产版 API（连 PostgreSQL + Kafka） ----------
+  api-prod:
+    build: .
+    container_name: openguard-api-prod
+    profiles: ["prod"]
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    environment:
+      OPENGUARD_BROKER: kafka
+      OPENGUARD_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      OPENGUARD_DATABASE_URL: postgresql://${POSTGRES_USER:-openguard}:${POSTGRES_PASSWORD:-openguard123}@postgres:5432/${POSTGRES_DB:-openguard}
+      OPENGUARD_RULES_PATH: /app/configs/rules.example.json
+      OPENGUARD_WORK_DIR: /data/work
+      OPENGUARD_USE_MOCK_L2: ${OPENGUARD_USE_MOCK_L2:-true}
+      OPENGUARD_LLM_API_KEY: ${OPENGUARD_LLM_API_KEY:-}
+      OPENGUARD_LLM_BASE_URL: ${OPENGUARD_LLM_BASE_URL:-https://api.openai.com/v1}
+      OPENGUARD_LLM_MODEL: ${OPENGUARD_LLM_MODEL:-gpt-4o-mini}
+    volumes:
+      - openguard_prod_work:/data
+      - ./configs:/app/configs:ro
+    mem_limit: 1500m
+    restart: unless-stopped
+
+volumes:
+  openguard_lite_data:
+  openguard_pg_data:
+  openguard_kafka_data:
+  openguard_prod_work:

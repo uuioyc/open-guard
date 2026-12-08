@@ -1,0 +1,230 @@
+from __future__ import annotations
+
+import asyncio
+import sqlite3
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any
+
+from app.core.models import Action, ModerationReport
+from app.storage.base import AuditTaskRecord, BaseAuditRepository, TaskStatus, utc_now_iso
+
+
+class SQLiteAuditRepository(BaseAuditRepository):
+    """
+    轻量本地 SQLite 异步仓储：
+    - 本地 8G Windows 零安装直接跑
+    - 接口与 PostgresAuditRepository 100% 一致
+    """
+
+    def __init__(self, db_path: Path | str) -> None:
+        self.db_path = Path(db_path)
+
+    async def init_db(self) -> None:
+        await asyncio.to_thread(self._init_db_sync)
+
+    @contextmanager
+    def _connect(self) -> Iterator[sqlite3.Connection]:
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        conn = sqlite3.connect(self.db_path)
+        conn.row_factory = sqlite3.Row
+        try:
+            yield conn
+        finally:
+            conn.close()
+
+    def _init_db_sync(self) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS audit_tasks (
+                    task_id TEXT PRIMARY KEY,
+                    status TEXT NOT NULL,
+                    queue TEXT NOT NULL,
+                    scene TEXT NOT NULL,
+                    action TEXT,
+                    risk_score REAL,
+                    summary TEXT,
+                    rules_version TEXT,
+                    error TEXT,
+                    report_json TEXT,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                )
+                """
+            )
+            conn.commit()
+
+    async def create_task(
+        self,
+        task_id: str,
+        queue: str,
+        scene: str,
+        status: TaskStatus = TaskStatus.PENDING,
+    ) -> AuditTaskRecord:
+        now = utc_now_iso()
+        await asyncio.to_thread(self._create_task_sync, task_id, status.value, queue, scene, now)
+        return AuditTaskRecord(
+            task_id=task_id,
+            status=status,
+            queue=queue,
+            scene=scene,
+            created_at=now,
+            updated_at=now,
+        )
+
+    def _create_task_sync(
+        self, task_id: str, status: str, queue: str, scene: str, now: str
+    ) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO audit_tasks (task_id, status, queue, scene, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (task_id, status, queue, scene, now, now),
+            )
+            conn.commit()
+
+    async def mark_running(self, task_id: str) -> None:
+        await asyncio.to_thread(self._mark_running_sync, task_id, utc_now_iso())
+
+    def _mark_running_sync(self, task_id: str, now: str) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                "UPDATE audit_tasks SET status = ?, updated_at = ? WHERE task_id = ?",
+                (TaskStatus.RUNNING.value, now, task_id),
+            )
+            conn.commit()
+
+    async def complete_task(
+        self, task_id: str, report: ModerationReport, rules_version: str
+    ) -> None:
+        await asyncio.to_thread(
+            self._complete_task_sync,
+            task_id,
+            report.action.value,
+            report.risk_score,
+            report.summary,
+            rules_version,
+            report.model_dump_json(),
+            utc_now_iso(),
+        )
+
+    def _complete_task_sync(
+        self,
+        task_id: str,
+        action: str,
+        risk_score: float,
+        summary: str,
+        rules_version: str,
+        report_json: str,
+        now: str,
+    ) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                """
+                UPDATE audit_tasks
+                SET status = ?, action = ?, risk_score = ?, summary = ?,
+                    rules_version = ?, report_json = ?, error = NULL, updated_at = ?
+                WHERE task_id = ?
+                """,
+                (
+                    TaskStatus.COMPLETED.value,
+                    action,
+                    risk_score,
+                    summary,
+                    rules_version,
+                    report_json,
+                    now,
+                    task_id,
+                ),
+            )
+            conn.commit()
+
+    async def fail_task(self, task_id: str, error: str) -> None:
+        await asyncio.to_thread(self._fail_task_sync, task_id, error, utc_now_iso())
+
+    def _fail_task_sync(self, task_id: str, error: str, now: str) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                "UPDATE audit_tasks SET status = ?, error = ?, updated_at = ? WHERE task_id = ?",
+                (TaskStatus.FAILED.value, error, now, task_id),
+            )
+            conn.commit()
+
+    async def get_task(self, task_id: str) -> AuditTaskRecord | None:
+        row = await asyncio.to_thread(self._get_task_sync, task_id)
+        return self._row_to_record(row) if row else None
+
+    def _get_task_sync(self, task_id: str) -> dict[str, Any] | None:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM audit_tasks WHERE task_id = ?", (task_id,)
+            ).fetchone()
+            return dict(row) if row else None
+
+    async def list_tasks(
+        self, action: Action | None = None, limit: int = 50
+    ) -> list[AuditTaskRecord]:
+        rows = await asyncio.to_thread(
+            self._list_tasks_sync, action.value if action else None, limit
+        )
+        return [self._row_to_record(r, include_report=False) for r in rows]
+
+    async def update_review_decision(
+        self, task_id: str, action: Action, summary: str
+    ) -> AuditTaskRecord | None:
+        await asyncio.to_thread(
+            self._update_review_sync, task_id, action.value, summary, utc_now_iso()
+        )
+        return await self.get_task(task_id)
+
+    def _update_review_sync(
+        self, task_id: str, action: str, summary: str, now: str
+    ) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                """
+                UPDATE audit_tasks
+                SET action = ?, summary = ?, status = ?, updated_at = ?
+                WHERE task_id = ?
+                """,
+                (action, summary, TaskStatus.COMPLETED.value, now, task_id),
+            )
+            conn.commit()
+
+    def _list_tasks_sync(self, action: str | None, limit: int) -> list[dict[str, Any]]:
+        with self._connect() as conn:
+            if action:
+                rows = conn.execute(
+                    "SELECT * FROM audit_tasks WHERE action = ? ORDER BY created_at DESC LIMIT ?",
+                    (action, limit),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM audit_tasks ORDER BY created_at DESC LIMIT ?",
+                    (limit,),
+                ).fetchall()
+            return [dict(r) for r in rows]
+
+    @staticmethod
+    def _row_to_record(row: dict[str, Any], include_report: bool = True) -> AuditTaskRecord:
+        report = None
+        if include_report and row.get("report_json"):
+            report = ModerationReport.model_validate_json(row["report_json"])
+        return AuditTaskRecord(
+            task_id=row["task_id"],
+            status=TaskStatus(row["status"]),
+            queue=row["queue"],
+            scene=row["scene"],
+            action=Action(row["action"]) if row.get("action") else None,
+            risk_score=row.get("risk_score"),
+            summary=row.get("summary"),
+            rules_version=row.get("rules_version"),
+            error=row.get("error"),
+            created_at=row["created_at"],
+            updated_at=row["updated_at"],
+            report=report,
+        )
