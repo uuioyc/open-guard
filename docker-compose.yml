@@ -12,9 +12,11 @@
 services:
   # ---------- 轻享版 API（单容器即用） ----------
   api-lite:
+    image: openguard:latest
     build:
       context: .
       args:
+        APT_MIRROR: ${APT_MIRROR:-}
         PIP_INDEX_URL: ${PIP_INDEX_URL:-}
     container_name: openguard-api-lite
     profiles: ["lite"]
@@ -104,9 +106,11 @@ services:
 
   # ---------- 生产版 API 网关（纯接收请求 + 投递 Kafka，不混跑重计算） ----------
   api-prod:
+    image: openguard:latest
     build:
       context: .
       args:
+        APT_MIRROR: ${APT_MIRROR:-}
         PIP_INDEX_URL: ${PIP_INDEX_URL:-}
     container_name: openguard-api-prod
     profiles: ["prod"]
@@ -137,10 +141,7 @@ services:
 
   # ---------- 独立快车道 Worker（专职消费 audit.fast，支持 --scale worker-fast=2 水平扩容） ----------
   worker-fast:
-    build:
-      context: .
-      args:
-        PIP_INDEX_URL: ${PIP_INDEX_URL:-}
+    image: openguard:latest
     profiles: ["prod"]
     command: ["python", "-m", "app.workers.runner", "--queues", "audit.fast"]
     depends_on:
@@ -167,10 +168,7 @@ services:
 
   # ---------- 独立重任务 Worker（专职消费 audit.heavy 音视频，与快车道物理隔离，可单独扩容） ----------
   worker-heavy:
-    build:
-      context: .
-      args:
-        PIP_INDEX_URL: ${PIP_INDEX_URL:-}
+    image: openguard:latest
     profiles: ["prod"]
     command: ["python", "-m", "app.workers.runner", "--queues", "audit.heavy"]
     depends_on:

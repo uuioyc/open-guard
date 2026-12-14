@@ -1,23 +1,29 @@
 FROM python:3.11-slim
 
+ARG APT_MIRROR=""
 ARG PIP_INDEX_URL=""
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1
 
-# 1. 系统依赖层（极少变动，充分复用 Docker 缓存）
-RUN apt-get update && \
+# 1. 系统依赖层（支持通过 APT_MIRROR=mirrors.aliyun.com 切换国内加速源，解决国内超时）
+RUN if [ -n "$APT_MIRROR" ]; then \
+        sed -i "s|deb.debian.org|${APT_MIRROR}|g; s|security.debian.org|${APT_MIRROR}|g" \
+            /etc/apt/sources.list.d/debian.sources 2>/dev/null || true; \
+        sed -i "s|deb.debian.org|${APT_MIRROR}|g; s|security.debian.org|${APT_MIRROR}|g" \
+            /etc/apt/sources.list 2>/dev/null || true; \
+    fi && \
+    apt-get update && \
     apt-get install -y --no-install-recommends ffmpeg curl && \
     rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
 
-# 2. 先单独安装第三方 Python 依赖（改业务代码时不会重新下载 fastapi/aiokafka/psycopg！）
+# 2. 先单独安装第三方 Python 依赖（改业务代码时不会重新下载 fastapi/aiokafka/psycopg）
 COPY pyproject.toml ./
 RUN mkdir -p app && touch app/__init__.py && \
     if [ -n "$PIP_INDEX_URL" ]; then \
-        pip install --no-deps -e . || true; \
         pip install -i "$PIP_INDEX_URL" ".[prod]"; \
     else \
         pip install ".[prod]"; \
