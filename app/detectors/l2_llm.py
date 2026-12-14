@@ -6,6 +6,7 @@ import io
 import json
 import os
 import re
+import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import Any
@@ -34,9 +35,16 @@ def encode_image_for_vlm(file_path: str, max_side: int = 1024, quality: int = 80
 
 
 def parse_llm_json(raw_content: str) -> dict[str, Any]:
-    """容错解析模型返回的 JSON（自动剥离模型偶尔多吐的 ```json 代码块围栏）。"""
+    """容错解析模型返回的 JSON（自动剥离代码块围栏及前后多余解释文字）。"""
     cleaned = JSON_FENCE_RE.sub("", raw_content.strip()).strip()
-    return json.loads(cleaned)
+    try:
+        return json.loads(cleaned)
+    except json.JSONDecodeError:
+        start = cleaned.find("{")
+        end = cleaned.rfind("}")
+        if start != -1 and end > start:
+            return json.loads(cleaned[start : end + 1])
+        raise
 
 
 class OpenAICompatL2Detector(BaseDetector):
@@ -119,17 +127,8 @@ class OpenAICompatL2Detector(BaseDetector):
             )
         ]
 
-    def _call_llm_sync(self, asset: Asset) -> dict[str, Any] | None:
-        messages = self.build_messages(asset)
-        body = json.dumps(
-            {
-                "model": self.model,
-                "temperature": 0,
-                "response_format": {"type": "json_object"},
-                "messages": messages,
-            }
-        ).encode("utf-8")
-
+    def _post_chat_completions(self, payload: dict[str, Any]) -> dict[str, Any]:
+        body = json.dumps(payload).encode("utf-8")
         req = urllib.request.Request(
             url=f"{self.base_url}/chat/completions",
             data=body,
@@ -140,7 +139,25 @@ class OpenAICompatL2Detector(BaseDetector):
             method="POST",
         )
         with urllib.request.urlopen(req, timeout=self.timeout_sec) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
+            return json.loads(resp.read().decode("utf-8"))
+
+    def _call_llm_sync(self, asset: Asset) -> dict[str, Any] | None:
+        messages = self.build_messages(asset)
+        payload: dict[str, Any] = {
+            "model": self.model,
+            "temperature": 0,
+            "response_format": {"type": "json_object"},
+            "messages": messages,
+        }
+        try:
+            data = self._post_chat_completions(payload)
+        except urllib.error.HTTPError as exc:
+            if exc.code == 400 and "response_format" in payload:
+                # 部分多模态 VLM 端点不支持 response_format=json_object，自动降级重试
+                payload.pop("response_format", None)
+                data = self._post_chat_completions(payload)
+            else:
+                raise
         content = data["choices"][0]["message"]["content"]
         return parse_llm_json(content)
 

@@ -251,6 +251,7 @@ def create_app(
         file: UploadFile = File(..., description="任意图片 / 音频 / 视频 / JSON / 文本文件"),
         scene: str = Form("public_feed"),
         async_mode: bool = Form(True, description="True 走异步重任务队列；False 同步等待结果"),
+        force_deep: bool = Form(False, description="True 强制调用 L2 多模态大模型深审（适用于图片/视频抽帧）"),
         callback_url: str | None = Form(None, description="可选：异步审核完成后的 Webhook 回调地址"),
     ):
         """
@@ -284,6 +285,7 @@ def create_app(
                     queue=queue_name,
                     payload=str(saved_path),
                     scene=scene,
+                    force_deep=force_deep,
                     callback_url=callback_url,
                 )
             )
@@ -293,7 +295,10 @@ def create_app(
 
         try:
             report = await pipeline.moderate(
-                payload=saved_path, work_dir=effective_work / task_id, scene=scene
+                payload=saved_path,
+                work_dir=effective_work / task_id,
+                scene=scene,
+                force_deep=force_deep,
             )
             await repo.save_completed_task(
                 task_id=task_id,

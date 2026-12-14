@@ -381,6 +381,7 @@
       fd.append("file", selectedFile);
       fd.append("scene", document.getElementById("scene-select").value);
       fd.append("async_mode", "false");
+      fd.append("force_deep", String(document.getElementById("force-deep").checked));
 
       const resp = await fetch("/api/v1/moderate/upload", { method: "POST", body: fd });
       const data = await resp.json();
