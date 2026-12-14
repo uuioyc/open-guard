@@ -133,6 +133,9 @@ services:
       OPENGUARD_LLM_BASE_URL: ${OPENGUARD_LLM_BASE_URL:-https://api.openai.com/v1}
       OPENGUARD_LLM_MODEL: ${OPENGUARD_LLM_MODEL:-gpt-4o-mini}
       OPENGUARD_WEBHOOK_SECRET: ${OPENGUARD_WEBHOOK_SECRET:-}
+      OPENGUARD_API_KEYS: ${OPENGUARD_API_KEYS:-}
+      OPENGUARD_RATE_LIMIT_RPS: ${OPENGUARD_RATE_LIMIT_RPS:-0}
+      OPENGUARD_RATE_LIMIT_BURST: ${OPENGUARD_RATE_LIMIT_BURST:-20}
     volumes:
       - openguard_prod_work:/data
       - ./configs:/app/configs:ro

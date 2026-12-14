@@ -4,7 +4,9 @@ import os
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+
+from app.api.security import parse_api_keys
 
 ROOT_DIR = Path(__file__).resolve().parents[2]
 
@@ -24,6 +26,9 @@ class AppSettings(BaseModel):
     use_mock_l2: bool = True
     enable_embedded_worker: bool = True
     webhook_secret: str | None = None
+    api_keys: dict[str, str] = Field(default_factory=dict)
+    rate_limit_rps: float = 0.0
+    rate_limit_burst: int = 20
 
     @classmethod
     def from_env(cls) -> AppSettings:
@@ -53,4 +58,7 @@ class AppSettings(BaseModel):
             use_mock_l2=use_mock,
             enable_embedded_worker=embedded_worker,
             webhook_secret=os.getenv("OPENGUARD_WEBHOOK_SECRET") or None,
+            api_keys=parse_api_keys(os.getenv("OPENGUARD_API_KEYS")),
+            rate_limit_rps=float(os.getenv("OPENGUARD_RATE_LIMIT_RPS", "0") or 0),
+            rate_limit_burst=int(os.getenv("OPENGUARD_RATE_LIMIT_BURST", "20") or 20),
         )

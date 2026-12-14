@@ -4,8 +4,8 @@ import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
-from fastapi.responses import HTMLResponse
+from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
+from fastapi.responses import HTMLResponse, JSONResponse
 
 from app.api.schemas import (
     AsyncModerateRequest,
@@ -17,6 +17,7 @@ from app.api.schemas import (
     RulesReloadResponse,
     SyncModerateResponse,
 )
+from app.api.security import ApiKeyAuthGuard, TokenBucketRateLimiter
 from app.core.config import AppSettings
 from app.core.models import Action, Modality
 from app.core.pipeline import ModerationPipeline, create_pipeline_from_file
@@ -99,6 +100,62 @@ def create_app(
     app.state.pipeline = pipeline
     app.state.repo = repo
     app.state.broker = broker
+
+    auth_guard = ApiKeyAuthGuard(cfg.api_keys)
+    rate_limiter = TokenBucketRateLimiter(
+        rate_per_sec=cfg.rate_limit_rps, burst=cfg.rate_limit_burst
+    )
+    app.state.auth_guard = auth_guard
+    app.state.rate_limiter = rate_limiter
+
+    @app.middleware("http")
+    async def security_and_rate_limit_middleware(request: Request, call_next):
+        """
+        网关安全中间件（仅保护 /api/v1/* 业务接口，放行 /health、/ 工作台、/docs）：
+        1. 多租户 API Key 鉴权（支持 X-API-Key 或 Authorization: Bearer <key>）
+        2. 按租户（或客户端 IP）独立分桶的令牌桶限流（超限返回 429 + Retry-After）
+        """
+        if not request.url.path.startswith("/api/v1/"):
+            return await call_next(request)
+
+        # 1. 提取并校验 API Key
+        raw_key = request.headers.get("X-API-Key")
+        if not raw_key:
+            auth_header = request.headers.get("Authorization", "")
+            if auth_header.lower().startswith("bearer "):
+                raw_key = auth_header[7:].strip()
+
+        tenant_id = auth_guard.authenticate(raw_key)
+        if tenant_id is None:
+            return JSONResponse(
+                status_code=401,
+                content={"detail": "未授权：请提供有效的 X-API-Key 或 Bearer Token"},
+            )
+
+        # 2. 按租户（未启用鉴权时按客户端 IP）执行令牌桶限流
+        bucket_key = (
+            f"tenant:{tenant_id}"
+            if auth_guard.enabled
+            else f"ip:{request.client.host if request.client else 'unknown'}"
+        )
+        allowed, remaining, retry_after = rate_limiter.allow(bucket_key)
+        if not allowed:
+            return JSONResponse(
+                status_code=429,
+                content={"detail": f"请求过于频繁，触发限流（请 {retry_after}s 后重试）"},
+                headers={
+                    "Retry-After": str(retry_after),
+                    "X-RateLimit-Remaining": "0",
+                    "X-Tenant-Id": tenant_id,
+                },
+            )
+
+        request.state.tenant_id = tenant_id
+        response = await call_next(request)
+        response.headers["X-Tenant-Id"] = tenant_id
+        if rate_limiter.enabled:
+            response.headers["X-RateLimit-Remaining"] = str(remaining)
+        return response
 
     @app.get("/", response_class=HTMLResponse, include_in_schema=False)
     async def web_console() -> HTMLResponse:
