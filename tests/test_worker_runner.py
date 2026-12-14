@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -16,6 +18,21 @@ RULES_EXAMPLE_PATH = Path(__file__).resolve().parents[1] / "configs" / "rules.ex
 
 
 class TestStandaloneWorkerDecoupling(unittest.IsolatedAsyncioTestCase):
+    def test_standalone_worker_clean_subprocess_import(self) -> None:
+        """
+        回归测试：在全新干净进程里直接导入 app.workers.runner（不预先导入 app.api），
+        防止 app.core -> app.api 逆向依赖导致独立 Worker 容器启动时触发循环导入崩溃。
+        """
+        proc = subprocess.run(
+            [sys.executable, "-c", "import app.workers.runner; print('ok')"],
+            cwd=str(Path(__file__).resolve().parents[1]),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(proc.returncode, 0, msg=f"独立 Worker 导入失败:\n{proc.stderr}")
+        self.assertIn("ok", proc.stdout)
+
     def test_parse_queues_validation(self) -> None:
         self.assertEqual(parse_queues("audit.fast"), ("audit.fast",))
         self.assertEqual(parse_queues("audit.fast, audit.heavy"), ("audit.fast", "audit.heavy"))

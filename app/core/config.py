@@ -6,9 +6,33 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from app.api.security import parse_api_keys
-
 ROOT_DIR = Path(__file__).resolve().parents[2]
+
+
+def parse_api_keys(raw: str | None) -> dict[str, str]:
+    """
+    解析环境变量 OPENGUARD_API_KEYS，返回 {secret_key: tenant_id} 映射。
+    支持两种写法：
+    - 多租户写法：'douyin_feed:sk-aaa,live_chat:sk-bbb'
+    - 单密钥简写：'sk-secret123'（租户名默认为 'default'）
+    """
+    if not raw or not raw.strip():
+        return {}
+    result: dict[str, str] = {}
+    for idx, item in enumerate(raw.split(",")):
+        entry = item.strip()
+        if not entry:
+            continue
+        if ":" in entry:
+            tenant, secret = entry.split(":", 1)
+            tenant = tenant.strip() or f"tenant_{idx}"
+            secret = secret.strip()
+        else:
+            tenant = "default" if idx == 0 else f"tenant_{idx}"
+            secret = entry
+        if secret:
+            result[secret] = tenant
+    return result
 
 
 class AppSettings(BaseModel):
