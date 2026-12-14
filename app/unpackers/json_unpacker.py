@@ -20,6 +20,7 @@ URL_RE = re.compile(r"^https?://\S+$", re.IGNORECASE)
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"}
 AUDIO_EXTS = {".wav", ".mp3", ".m4a", ".flac", ".ogg", ".aac"}
 VIDEO_EXTS = {".mp4", ".mov", ".mkv", ".avi", ".webm", ".flv"}
+DOC_EXTS = {".csv", ".tsv", ".pdf"}
 
 
 class JsonUnpacker(BaseUnpacker):
@@ -146,6 +147,14 @@ class JsonUnpacker(BaseUnpacker):
             modality = Modality.AUDIO
         elif suffix in VIDEO_EXTS:
             modality = Modality.VIDEO
+        elif suffix in DOC_EXTS:
+            return Asset(
+                modality=Modality.DOCUMENT,
+                source_path=source_path,
+                file_path=str(path),
+                mime_type=mime or f"application/{suffix.lstrip('.')}",
+                metadata={"doc_type": suffix.lstrip(".")},
+            )
         else:
             return Asset(
                 modality=Modality.TEXT,

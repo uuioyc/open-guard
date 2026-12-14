@@ -15,9 +15,10 @@ class Modality(str, Enum):
     JSON = "json"      # 结构化字典/列表
     TEXT = "text"      # 纯文本（含标题、评论、OCR/ASR 衍生文本）
     IMAGE = "image"    # 静态图 / 动图 / 视频抽帧
-    AUDIO = "audio"    # 音频文件 / 视频剥离出的音轨
-    VIDEO = "video"    # 视频文件
-    URL = "url"        # 外部链接（待下载或域名安全检查）
+    AUDIO = "audio"      # 音频文件 / 视频剥离出的音轨
+    VIDEO = "video"      # 视频文件
+    DOCUMENT = "document"  # 表格 / 文档（CSV / TSV / PDF）
+    URL = "url"          # 外部链接（待下载或域名安全检查）
 
 
 class Asset(BaseModel):

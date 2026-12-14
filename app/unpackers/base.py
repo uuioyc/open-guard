@@ -112,6 +112,15 @@ class UnpackerEngine:
         elif suffix == ".json":
             data = json.loads(path.read_text(encoding="utf-8"))
             return Asset(modality=Modality.JSON, source_path=source_path, parent_id=parent_id, raw_data=data)
+        elif suffix in {".csv", ".tsv", ".pdf"}:
+            return Asset(
+                modality=Modality.DOCUMENT,
+                source_path=source_path,
+                parent_id=parent_id,
+                file_path=str(path),
+                mime_type=mime or f"application/{suffix.lstrip('.')}",
+                metadata={"doc_type": suffix.lstrip(".")},
+            )
         else:
             modality = Modality.TEXT
             return Asset(
