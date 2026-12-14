@@ -12,9 +12,11 @@ from app.core.rules import RulesConfig, load_rules_file
 from app.detectors import (
     BaseDetector,
     HashBlacklistL0Detector,
+    ImageQrL1Detector,
     KeywordL0Detector,
     MockL2Detector,
     OpenAICompatL2Detector,
+    TextRiskL1Detector,
     UrlDomainL0Detector,
 )
 from app.policies import BasePolicy, DefaultRulePolicy
@@ -61,6 +63,10 @@ class ModerationPipeline:
                     rules.dhash_max_distance,
                 )
             elif isinstance(detector, UrlDomainL0Detector):
+                detector.reload(rules.blocked_domains)
+            elif isinstance(detector, TextRiskL1Detector):
+                detector.reload(rules.whitelist_phrases)
+            elif isinstance(detector, ImageQrL1Detector):
                 detector.reload(rules.blocked_domains)
 
         if isinstance(self.policy, DefaultRulePolicy):
@@ -165,6 +171,7 @@ def create_pipeline_from_rules(
     rules: RulesConfig,
     use_mock_l2: bool = True,
     unpacker_engine: UnpackerEngine | None = None,
+    enable_l1: bool = True,
 ) -> ModerationPipeline:
     """从外部 RulesConfig 组装审核流水线（代码本身零敏感词硬编码）。"""
     detectors: list[BaseDetector] = [
@@ -176,6 +183,13 @@ def create_pipeline_from_rules(
         ),
         UrlDomainL0Detector(rules.blocked_domains),
     ]
+    if enable_l1:
+        detectors.extend(
+            [
+                TextRiskL1Detector(whitelist_phrases=rules.whitelist_phrases),
+                ImageQrL1Detector(blocked_domains=rules.blocked_domains),
+            ]
+        )
     if use_mock_l2:
         detectors.append(MockL2Detector())
     else:
@@ -194,6 +208,11 @@ def create_pipeline_from_rules(
 def create_pipeline_from_file(
     rules_path: Path | str,
     use_mock_l2: bool = True,
+    enable_l1: bool = True,
 ) -> ModerationPipeline:
     """快捷入口：直接读取外部 JSON/YAML 规则文件并组装流水线。"""
-    return create_pipeline_from_rules(load_rules_file(rules_path), use_mock_l2=use_mock_l2)
+    return create_pipeline_from_rules(
+        load_rules_file(rules_path),
+        use_mock_l2=use_mock_l2,
+        enable_l1=enable_l1,
+    )

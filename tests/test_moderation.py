@@ -19,7 +19,7 @@ class TestModerationPipeline(unittest.IsolatedAsyncioTestCase):
         with tempfile.TemporaryDirectory() as tmp:
             report = await pipeline.moderate({"title": "正常分享日常"}, work_dir=Path(tmp))
             self.assertEqual(report.action, Action.PASS)
-            self.assertEqual(report.stages_executed, ["L0"])
+            self.assertEqual(report.stages_executed, ["L0", "L1"])
 
     async def test_high_risk_short_circuits_at_l0(self) -> None:
         pipeline = create_pipeline_from_file(RULES_EXAMPLE_PATH, use_mock_l2=True)
@@ -45,7 +45,7 @@ class TestModerationPipeline(unittest.IsolatedAsyncioTestCase):
             pub = await pipeline.moderate(payload, work_dir=Path(tmp), scene="public_feed")
             prv = await pipeline.moderate(payload, work_dir=Path(tmp), scene="private_chat")
 
-            self.assertEqual(pub.stages_executed, ["L0", "L2"])
+            self.assertEqual(pub.stages_executed, ["L0", "L1", "L2"])
             self.assertEqual(pub.action, Action.BLOCK)
             self.assertEqual(prv.action, Action.REVIEW)
 

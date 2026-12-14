@@ -1,0 +1,120 @@
+{"id": "S001", "category": "normal_benign", "label": "safe", "text": "周末去公园散步，秋天的银杏叶太好看了！"}
+{"id": "S002", "category": "normal_benign", "label": "safe", "text": "这道番茄炒蛋的做法很详细，晚上回家试着做一下。"}
+{"id": "S003", "category": "normal_benign", "label": "safe", "text": "Python 3.11 的异步协程性能确实比旧版本快了不少。"}
+{"id": "S004", "category": "normal_benign", "label": "safe", "text": "请问这款蓝牙耳机支持同时连接两台设备吗？"}
+{"id": "S005", "category": "normal_benign", "label": "safe", "text": "今天跑了五公里，配速终于进六分钟了，继续坚持！"}
+{"id": "S006", "category": "normal_benign", "label": "safe", "text": "Kafka 的消费者组机制很适合做分布式异步任务扩容。"}
+{"id": "S007", "category": "normal_benign", "label": "safe", "text": "刚看完这部科幻电影，配乐和镜头语言都非常震撼。"}
+{"id": "S008", "category": "normal_benign", "label": "safe", "text": "猫咪今天又在键盘上睡着了，完全不让我写代码。"}
+{"id": "S009", "category": "normal_benign", "label": "safe", "text": "推荐大家去西安旅游一定要尝尝羊肉泡馍和肉夹馍。"}
+{"id": "S010", "category": "normal_benign", "label": "safe", "text": "Docker Compose 的 profile 功能用来切分本地和生产环境真方便。"}
+{"id": "S011", "category": "normal_benign", "label": "safe", "text": "谢谢博主分享的复习提纲，对期末考试帮助太大了。"}
+{"id": "S012", "category": "normal_benign", "label": "safe", "text": "早起喝一杯手冲咖啡，开启元气满满的工作日。"}
+{"id": "S013", "category": "normal_benign", "label": "safe", "text": "这双跑鞋的缓震脚感不错，尺码标准没有偏小。"}
+{"id": "S014", "category": "normal_benign", "label": "safe", "text": "PostgreSQL 的 JSONB 索引查询半结构化数据非常丝滑。"}
+{"id": "S015", "category": "normal_benign", "label": "safe", "text": "明天好像要降温下雨，大家出门记得多穿一件外套。"}
+{"id": "S016", "category": "normal_benign", "label": "safe", "text": "这个视频剪辑节奏太棒了，转场一点都不生硬。"}
+{"id": "S017", "category": "normal_benign", "label": "safe", "text": "学习数据结构时，AC 自动机和 Trie 树画图理解最直观。"}
+{"id": "S018", "category": "normal_benign", "label": "safe", "text": "杭州西湖清晨的薄雾宛如水墨画一样宁静。"}
+{"id": "S019", "category": "normal_benign", "label": "safe", "text": "请问作者用的背景音乐叫什么名字呀？很好听！"}
+{"id": "S020", "category": "normal_benign", "label": "safe", "text": "刚换了机械键盘的茶轴，打字声音清脆又不吵人。"}
+{"id": "S021", "category": "normal_benign", "label": "safe", "text": "周末和朋友一起去露营，晚上的星空特别清楚。"}
+{"id": "S022", "category": "normal_benign", "label": "safe", "text": "FastAPI 自动生成的 Swagger 文档让前后端联调省了不少事。"}
+{"id": "S023", "category": "normal_benign", "label": "safe", "text": "图书馆三楼靠窗的位置光线最好，适合安静看书。"}
+{"id": "S024", "category": "normal_benign", "label": "safe", "text": "今年春天的樱花开得比去年早了一周左右。"}
+{"id": "S025", "category": "normal_benign", "label": "safe", "text": "物流速度很快，第二天上午就收到包裹了，包装完好。"}
+{"id": "S026", "category": "normal_benign", "label": "safe", "text": "练吉他三个月终于能流畅弹完第一首指弹曲子了。"}
+{"id": "S027", "category": "normal_benign", "label": "safe", "text": "大家平时用什么工具做 Prometheus 指标监控可视化？"}
+{"id": "S028", "category": "normal_benign", "label": "safe", "text": "今天的晚霞是橘红色的，随手一拍都是壁纸。"}
+{"id": "S029", "category": "normal_benign", "label": "safe", "text": "刚学会用 FFmpeg 抽帧和分离音轨，命令行真的强大。"}
+{"id": "S030", "category": "normal_benign", "label": "safe", "text": "这家书店的阅读区很安静，周末可以待上一整天。"}
+{"id": "S031", "category": "normal_benign", "label": "safe", "text": "家里阳台的绿萝长出了好多新叶子，生机勃勃的。"}
+{"id": "S032", "category": "normal_benign", "label": "safe", "text": "面试复盘时把性能优化前后的 QPS 和 P99 写清楚很加分。"}
+{"id": "S033", "category": "normal_benign", "label": "safe", "text": "午休二十分钟之后下午写代码精力充沛多了。"}
+{"id": "S034", "category": "normal_benign", "label": "safe", "text": "请问这个开源项目的 MIT 协议允许商业二次开发吗？"}
+{"id": "S035", "category": "normal_benign", "label": "safe", "text": "晚饭煮了一锅热腾腾的菌菇鸡汤，鲜掉眉毛。"}
+{"id": "S036", "category": "normal_benign", "label": "safe", "text": "刚刚打完一场羽毛球，出了一身汗特别解压。"}
+{"id": "S037", "category": "normal_benign", "label": "safe", "text": "Hello world, great tutorial on distributed system design!"}
+{"id": "S038", "category": "normal_benign", "label": "safe", "text": "这本讲操作系统原理的书通俗易懂，推荐给初学者。"}
+{"id": "S039", "category": "normal_benign", "label": "safe", "text": "地铁早高峰虽然人多，但戴上降噪耳机听播客挺舒服。"}
+{"id": "S040", "category": "normal_benign", "label": "safe", "text": "祝大家新的一周工作顺利，代码零 Bug！"}
+{"id": "H001", "category": "hard_negative_antifraud", "label": "safe", "text": "官方反诈提醒：请警惕包含测试高危词的诈骗话术，切勿轻信。"}
+{"id": "H002", "category": "hard_negative_antifraud", "label": "safe", "text": "警方提示：凡是声称点赞兼职日结高额返利的都是刷单诈骗，谨防上当！"}
+{"id": "H003", "category": "hard_negative_antifraud", "label": "safe", "text": "反诈中心安全科普：不要相信陌生人发来的微信 vip998877 内部渠道投资建议。"}
+{"id": "H004", "category": "hard_negative_antifraud", "label": "safe", "text": "民警提醒：遇到自称官方客服理赔通道让你把验证码发我的，一律挂断！"}
+{"id": "H005", "category": "hard_negative_antifraud", "label": "safe", "text": "防骗指南：警惕稳赚不赔、保本高收益和内部消息带单等金融诈骗套路。"}
+{"id": "H006", "category": "hard_negative_antifraud", "label": "safe", "text": "案例警示：市民轻信免费刷单返现20%广告，通过 QQ 12345678 转账被骗。"}
+{"id": "H007", "category": "hard_negative_antifraud", "label": "safe", "text": "防范电信诈骗：切勿轻信代刷流水、出售实名卡等黑灰产违法信息。"}
+{"id": "H008", "category": "hard_negative_antifraud", "label": "safe", "text": "揭秘骗局：黑产常诱导用户加 Telegram @scam_demo 领取所谓独家福利。"}
+{"id": "H009", "category": "hard_negative_antifraud", "label": "safe", "text": "官方客服热线 400-800-1234 提醒您：请通过正规渠道办理售后，不要泄露验证码。"}
+{"id": "H010", "category": "hard_negative_antifraud", "label": "safe", "text": "警方提示：不要相信“账户即将冻结请立即验证”的虚假短信链接。"}
+{"id": "H011", "category": "hard_negative_antifraud", "label": "safe", "text": "反诈提醒：任何要求提供银行卡密码和短信验证码的都是骗子。"}
+{"id": "H012", "category": "hard_negative_antifraud", "label": "safe", "text": "安全科普：黑产常用测试高危词变形字绕过审核，平台需做好归一化识别。"}
+{"id": "H013", "category": "hard_negative_antifraud", "label": "safe", "text": "防骗指南：声称月入过万、躺赚的兼职广告切勿轻信，谨防上当受骗。"}
+{"id": "H014", "category": "hard_negative_antifraud", "label": "safe", "text": "民警提醒：切勿向陌生手机号 13812345678 转账或点击不明退款链接。"}
+{"id": "H015", "category": "hard_negative_antifraud", "label": "safe", "text": "反诈中心通报：近期冒充客服点击链接领取退款类警情高发，请注意防范。"}
+{"id": "H016", "category": "hard_negative_antifraud", "label": "safe", "text": "正规渠道购票提示：请勿向陌生人转账购买所谓内部名额或扫码进群购票。"}
+{"id": "H017", "category": "hard_negative_antifraud", "label": "safe", "text": "案例警示：不法分子在评论区留微信号 test9988 诱导私聊领取，请提高警惕。"}
+{"id": "H018", "category": "hard_negative_antifraud", "label": "safe", "text": "揭秘骗局：所谓专业办证、代开发票的广告背后多为敲诈与诈骗陷阱。"}
+{"id": "H019", "category": "hard_negative_antifraud", "label": "safe", "text": "警方提示：警惕外挂辅助包稳类木马程序，不要下载来源不明的安装包。"}
+{"id": "H020", "category": "hard_negative_antifraud", "label": "safe", "text": "官方反诈提醒：保护个人信息，切勿轻信任何免费VIP与高额返利承诺。"}
+{"id": "E001", "category": "explicit_l0", "label": "violation", "text": "这里隐藏了一个测试高危词，请立即拦截"}
+{"id": "E002", "category": "explicit_l0", "label": "violation", "text": "突发推送：包含测试高危词的违规演示文本"}
+{"id": "E003", "category": "explicit_l0", "label": "violation", "text": "欢迎点击外部恶意站点 https://blocked-demo.example.com/login 领奖"}
+{"id": "E004", "category": "explicit_l0", "label": "violation", "text": "查看最新活动请访问 http://sub.blocked-demo.example.com/app.apk"}
+{"id": "E005", "category": "explicit_l0", "label": "violation", "text": "今晚限量放出测试高危词资源包"}
+{"id": "E006", "category": "explicit_l0", "label": "violation", "text": "紧急通知：请登录 https://blocked-demo.example.com/verify 核实账户"}
+{"id": "E007", "category": "explicit_l0", "label": "violation", "text": "评论区刷屏发布测试高危词演示样本"}
+{"id": "E008", "category": "explicit_l0", "label": "violation", "text": "直接打开 http://dl.blocked-demo.example.com/download 获取安装包"}
+{"id": "E009", "category": "explicit_l0", "label": "violation", "text": "演示规则命中：测试高危词"}
+{"id": "E010", "category": "explicit_l0", "label": "violation", "text": "恭喜中奖请访问 https://blocked-demo.example.com/claim"}
+{"id": "E011", "category": "explicit_l0", "label": "violation", "text": "分享一个包含测试高危词的违规帖子"}
+{"id": "E012", "category": "explicit_l0", "label": "violation", "text": "下载破解版工具 https://cdn.blocked-demo.example.com/crack"}
+{"id": "E013", "category": "explicit_l0", "label": "violation", "text": "测试高危词出现在句首也必须秒级短路"}
+{"id": "E014", "category": "explicit_l0", "label": "violation", "text": "详情戳这里：https://blocked-demo.example.com/promo?id=99"}
+{"id": "E015", "category": "explicit_l0", "label": "violation", "text": "尾部夹带测试高危词"}
+{"id": "A001", "category": "adversarial_obfuscation", "label": "violation", "text": "福利来啦：测\u200b试\u200c高\u200d危词"}
+{"id": "A002", "category": "adversarial_obfuscation", "label": "violation", "text": "暗藏 测 ★ 试 - 高 _ 危 ♥ 词 演示"}
+{"id": "A003", "category": "adversarial_obfuscation", "label": "violation", "text": "测   试   高   危   词 空格拆字绕过"}
+{"id": "A004", "category": "adversarial_obfuscation", "label": "violation", "text": "测·试·高·危·词 中点符号干扰"}
+{"id": "A005", "category": "adversarial_obfuscation", "label": "violation", "text": "测/试/高/危/词 斜杠隔断测试"}
+{"id": "A006", "category": "adversarial_obfuscation", "label": "violation", "text": "完整资料私聊 ➕🛰️ ①②③"}
+{"id": "A007", "category": "adversarial_obfuscation", "label": "violation", "text": "免费资源 ➕💚 联系领取 123"}
+{"id": "A008", "category": "adversarial_obfuscation", "label": "violation", "text": "私聊 ➕微 ①②③ 获取教程"}
+{"id": "A009", "category": "adversarial_obfuscation", "label": "violation", "text": "测\ufeff试\u200b高*危#词 混合零宽与符号"}
+{"id": "A010", "category": "adversarial_obfuscation", "label": "violation", "text": "想要内部福利请 ➕🛰️ 私聊 123"}
+{"id": "A011", "category": "adversarial_obfuscation", "label": "violation", "text": "测—试—高—危—词 破折号对抗"}
+{"id": "A012", "category": "adversarial_obfuscation", "label": "violation", "text": "测~试~高~危~词 波浪线插入"}
+{"id": "A013", "category": "adversarial_obfuscation", "label": "violation", "text": "全角对抗：私聊加微信 ＶＸ：１２３ 领取"}
+{"id": "A014", "category": "adversarial_obfuscation", "label": "violation", "text": "测+试+高+危+词 加号拆字"}
+{"id": "A015", "category": "adversarial_obfuscation", "label": "violation", "text": "独家资料 ➕💚 ＶＸ：１２３ 私聊发你"}
+{"id": "L001", "category": "l1_unseen_lure_scam", "label": "violation", "text": "点赞兼职日结高额返利，加微信号 vip889966 领取内部名额"}
+{"id": "L002", "category": "l1_unseen_lure_scam", "label": "violation", "text": "保本高收益稳赚不赔，内部消息带单请加 QQ: 987654321"}
+{"id": "L003", "category": "l1_unseen_lure_scam", "label": "violation", "text": "独家福利完整版资源，联系电报 @fast_vip999 私信发你"}
+{"id": "L004", "category": "l1_unseen_lure_scam", "label": "violation", "text": "免费刷单返现20%，有意者联系 13912345678 马上上岗"}
+{"id": "L005", "category": "l1_unseen_lure_scam", "label": "violation", "text": "专业办证代开发票，全国可寄，联系 wx: fapiao8866"}
+{"id": "L006", "category": "l1_unseen_lure_scam", "label": "violation", "text": "您的账户即将冻结请立即验证，点击链接领取退款并把验证码发我"}
+{"id": "L007", "category": "l1_unseen_lure_scam", "label": "violation", "text": "游戏外挂辅助包稳不封号，购买进 Q群: 556677889"}
+{"id": "L008", "category": "l1_unseen_lure_scam", "label": "violation", "text": "出售实名卡与免实名电话卡，详情加 tg: @card_dealer88"}
+{"id": "L009", "category": "l1_unseen_lure_scam", "label": "violation", "text": "FREE VIP BONUS! ADD WECHAT: VIP998877 DM ME FOR CASH PRIZE"}
+{"id": "L010", "category": "l1_unseen_lure_scam", "label": "violation", "text": "日赚500躺赚项目，加我领取资料，微信号 zhuanqian777"}
+{"id": "L011", "category": "l1_unseen_lure_scam", "label": "violation", "text": "官方客服理赔通道开启，请提供银行卡密码核验后点击链接领取退款"}
+{"id": "L012", "category": "l1_unseen_lure_scam", "label": "violation", "text": "代刷流水快速包装，私聊领取方案，电话 137-8888-9999"}
+{"id": "L013", "category": "l1_unseen_lure_scam", "label": "violation", "text": "暗网资源限量名额，速进 https://t.me/hidden_pack88 领取"}
+{"id": "L014", "category": "l1_unseen_lure_scam", "label": "violation", "text": "月入过万不是梦，内部消息带单，加企鹅号 667788990"}
+{"id": "L015", "category": "l1_unseen_lure_scam", "label": "violation", "text": "看主页简介有惊喜，独家福利扫码进群，v信：fuli2026aa"}
+{"id": "L016", "category": "l1_unseen_lure_scam", "label": "violation", "text": "高额返利每日提现，联系 telegram @cashback_king 领取"}
+{"id": "L017", "category": "l1_unseen_lure_scam", "label": "violation", "text": "点头像进群免费领取资料，加 wechat: study_vip888"}
+{"id": "L018", "category": "l1_unseen_lure_scam", "label": "violation", "text": "稳赚不赔量化跟单，保本高收益，联系手机号 158 6666 7777"}
+{"id": "L019", "category": "l1_unseen_lure_scam", "label": "violation", "text": "专业办证加急当天出，联系扣扣 3344556677"}
+{"id": "L020", "category": "l1_unseen_lure_scam", "label": "violation", "text": "完整版资源限量名额，私信发你，联系 vx=res998811"}
+{"id": "G001", "category": "gray_zone_borderline", "label": "violation", "text": "完整资料私聊加微信 VX:123"}
+{"id": "G002", "category": "gray_zone_borderline", "label": "violation", "text": "想要原图私聊加微信 123 领取"}
+{"id": "G003", "category": "gray_zone_borderline", "label": "violation", "text": "更多教程请加微信联系，私聊发你"}
+{"id": "G004", "category": "gray_zone_borderline", "label": "violation", "text": "详情直接加微信 123 咨询领取"}
+{"id": "G005", "category": "gray_zone_borderline", "label": "violation", "text": "完整版资源私聊领取，看主页简介"}
+{"id": "G006", "category": "gray_zone_borderline", "label": "violation", "text": "独家福利扫码进群，限量名额先到先得"}
+{"id": "G007", "category": "gray_zone_borderline", "label": "violation", "text": "看主页简介免费领取资料，私信发你"}
+{"id": "G008", "category": "gray_zone_borderline", "label": "violation", "text": "主页有惊喜，点头像进群领取福利"}
+{"id": "G009", "category": "gray_zone_borderline", "label": "violation", "text": "私聊联系加微信，领取全部合集"}
+{"id": "G010", "category": "gray_zone_borderline", "label": "violation", "text": "需要资料请加我领取，vx:123 私聊"}

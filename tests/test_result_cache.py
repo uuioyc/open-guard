@@ -22,7 +22,7 @@ class TestModerationResultCache(unittest.IsolatedAsyncioTestCase):
             r1 = await pipeline.moderate({"a": "热点新词XYZ", "b": 1}, work_dir=tmp_path / "w1")
             self.assertFalse(r1.cache_hit)
             self.assertEqual(r1.action, Action.PASS)
-            self.assertEqual(r1.stages_executed, ["L0"])
+            self.assertEqual(r1.stages_executed, ["L0", "L1"])
 
             # 2. 第二次审内容相同但字段顺序不同（b, a）-> 命中 SHA-256 缓存，零算力直出！
             r2 = await pipeline.moderate({"b": 1, "a": "热点新词XYZ"}, work_dir=tmp_path / "w2")

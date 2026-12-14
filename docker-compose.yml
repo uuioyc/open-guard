@@ -18,6 +18,7 @@ services:
       args:
         APT_MIRROR: ${APT_MIRROR:-}
         PIP_INDEX_URL: ${PIP_INDEX_URL:-}
+        ENABLE_OCR: ${ENABLE_OCR:-false}
     container_name: openguard-api-lite
     profiles: ["lite"]
     ports:
@@ -112,6 +113,7 @@ services:
       args:
         APT_MIRROR: ${APT_MIRROR:-}
         PIP_INDEX_URL: ${PIP_INDEX_URL:-}
+        ENABLE_OCR: ${ENABLE_OCR:-false}
     container_name: openguard-api-prod
     profiles: ["prod"]
     ports:

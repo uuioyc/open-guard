@@ -40,7 +40,7 @@ class TestModerationAPI(unittest.TestCase):
                 self.assertEqual(sync_resp.status_code, 200)
                 sync_data = sync_resp.json()
                 self.assertEqual(sync_data["report"]["action"], "review")
-                self.assertEqual(sync_data["report"]["stages_executed"], ["L0", "L2"])
+                self.assertEqual(sync_data["report"]["stages_executed"], ["L0", "L1", "L2"])
 
                 # 3. 查询人工复审队列 (?action=review)
                 review_list = client.get("/api/v1/tasks", params={"action": "review"})

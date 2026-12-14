@@ -12,7 +12,7 @@ URL_PROTECT_RE = re.compile(r"https?://[^\s<>\"')\]）]+", re.IGNORECASE)
 # 3. 夹杂在两个汉字之间的干扰符号与空格（如 "加 ★ 微 - 信" / "测 试 高 危 词"）
 # 注意：使用前后预查 (?<=汉字)...(?=汉字)，绝不破坏英文单词间的正常空格！
 CJK_NOISE_RE = re.compile(
-    r"(?<=[\u4e00-\u9fff])[\s★☆※•·\-_./|*~`^+=♥❤●○◆◇■□▲△✦✧]+(?=[\u4e00-\u9fff])"
+    r"(?<=[\u4e00-\u9fff])[\s★☆※•·\-—–_./|*~`^+=#♥❤●○◆◇■□▲△✦✧]+(?=[\u4e00-\u9fff])"
 )
 
 # 4. 连续空白折叠
@@ -23,6 +23,7 @@ DEFAULT_VARIANT_REPLACEMENTS: tuple[tuple[str, str], ...] = (
     ("➕", "加"),
     ("🛰️", "微信"),
     ("🛰", "微信"),
+    ("💚", "微信"),
     ("薇信", "微信"),
     ("威信", "微信"),
     ("微芯", "微信"),
@@ -78,6 +79,8 @@ def normalize_adversarial_text(
         for src, dst in extra_variants.items():
             if src in cleaned:
                 cleaned = cleaned.replace(src, dst)
+    # 还原单字简称（如 "加微 123" -> "加微信 123"，注意避免把已有"加微信"重复替换）
+    cleaned = re.sub(r"加微(?!信)", "加微信", cleaned)
     cleaned = CJK_NOISE_RE.sub("", cleaned)
 
     # Step 6: 空白规整并还原被保护的 URL

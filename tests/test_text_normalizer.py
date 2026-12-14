@@ -37,7 +37,7 @@ class TestAdversarialTextNormalizer(unittest.IsolatedAsyncioTestCase):
             # 2. Emoji 暗语 "私聊 ➕🛰️ 123" -> 还原为 "私聊加微信 123" -> L0 灰区触发 L2 精判拦截！
             rep2 = await pipeline.moderate("资料免费领，私聊 ➕🛰️ 123", work_dir=tmp_path / "w2")
             self.assertEqual(rep2.action, Action.BLOCK)
-            self.assertEqual(rep2.stages_executed, ["L0", "L2"])
+            self.assertEqual(rep2.stages_executed, ["L0", "L1", "L2"])
 
 
 if __name__ == "__main__":

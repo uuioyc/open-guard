@@ -79,7 +79,7 @@ class TestMultimodalAI(unittest.IsolatedAsyncioTestCase):
             # 2. ASR 接力触发 L0 -> L2 语义拦截，保留门牌号 $.voice#asr
             rep_asr = await pipeline.moderate({"voice": str(voice)}, work_dir=tmp_path / "w2")
             self.assertEqual(rep_asr.action, Action.BLOCK)
-            self.assertEqual(rep_asr.stages_executed, ["L0", "L2"])
+            self.assertEqual(rep_asr.stages_executed, ["L0", "L1", "L2"])
             self.assertTrue(any(h.source_path == "$.voice#asr" for h in rep_asr.hits))
 
     def test_vlm_message_builder_and_json_fence_parser(self) -> None:

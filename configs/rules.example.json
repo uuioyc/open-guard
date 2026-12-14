@@ -28,7 +28,8 @@
   ],
   "whitelist_phrases": [
     "官方反诈提醒",
-    "防骗科普"
+    "防骗科普",
+    "安全科普"
   ],
   "blocked_domains": [
     "blocked-demo.example.com"
