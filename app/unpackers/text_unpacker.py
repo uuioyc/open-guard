@@ -1,15 +1,11 @@
 from __future__ import annotations
 
 import re
-import unicodedata
 from pathlib import Path
 
 from app.core.models import Asset, Modality, compute_bytes_sha256
+from app.core.text_normalizer import normalize_adversarial_text
 from app.unpackers.base import BaseUnpacker, UnpackContext
-
-# 常见零宽与不可见对抗字符（黑灰产常插在敏感词中间绕过匹配）
-ZERO_WIDTH_RE = re.compile(r"[\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]")
-MULTI_SPACE_RE = re.compile(r"\s+")
 
 # 匹配 Markdown 内嵌图片: ![alt](path_or_url)
 MD_IMAGE_RE = re.compile(r"!\[(?P<alt>[^\]]*)\]\((?P<target>[^)]+)\)")
@@ -17,23 +13,10 @@ MD_IMAGE_RE = re.compile(r"!\[(?P<alt>[^\]]*)\]\((?P<target>[^)]+)\)")
 INLINE_URL_RE = re.compile(r"https?://[^\s<>\"')\]）]+")
 
 
-def normalize_adversarial_text(text: str) -> str:
-    """
-    基础文本去对抗归一化：
-    1. 清除零宽字符/方向控制符（如 "加\u200b微\u200c信" -> "加微信"）
-    2. Unicode NFKC 归一化（全角字母数字转半角，如 "ＶＸ：１２３" -> "VX:123"）
-    3. 压缩连续空白字符
-    """
-    cleaned = ZERO_WIDTH_RE.sub("", text)
-    cleaned = unicodedata.normalize("NFKC", cleaned)
-    cleaned = MULTI_SPACE_RE.sub(" ", cleaned).strip()
-    return cleaned
-
-
 class TextUnpacker(BaseUnpacker):
     """
-    文本拆包与归一化：
-    - 生成 normalized_text 与文本哈希
+    文本拆包与深度抗对抗归一化：
+    - 生成 normalized_text（去零宽、NFKC、清汉字间干扰符、谐音/Emoji 规范化）与文本哈希
     - 顺手捞出纯文本/Markdown 里隐藏的图片路径和外链 URL
     """
 

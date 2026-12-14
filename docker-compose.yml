@@ -163,6 +163,8 @@ services:
     volumes:
       - openguard_prod_work:/data
       - ./configs:/app/configs:ro
+    healthcheck:
+      disable: true
     mem_limit: 512m
     restart: unless-stopped
 
@@ -190,6 +192,8 @@ services:
     volumes:
       - openguard_prod_work:/data
       - ./configs:/app/configs:ro
+    healthcheck:
+      disable: true
     mem_limit: 1g
     restart: unless-stopped
 
