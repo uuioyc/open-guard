@@ -28,6 +28,7 @@ class AuditTaskRecord(BaseModel):
     risk_score: float | None = None
     summary: str | None = None
     rules_version: str | None = None
+    callback_url: str | None = None
     error: str | None = None
     created_at: str
     updated_at: str
@@ -62,6 +63,7 @@ class BaseAuditRepository(ABC):
         queue: str,
         scene: str,
         status: TaskStatus = TaskStatus.PENDING,
+        callback_url: str | None = None,
     ) -> AuditTaskRecord: ...
 
     @abstractmethod

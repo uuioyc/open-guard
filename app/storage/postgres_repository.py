@@ -105,11 +105,13 @@ class PostgresAuditRepository(BaseAuditRepository):
                         risk_score DOUBLE PRECISION,
                         summary TEXT,
                         rules_version TEXT,
+                        callback_url TEXT,
                         error TEXT,
                         report_json JSONB,
                         created_at TEXT NOT NULL,
                         updated_at TEXT NOT NULL
                     );
+                    ALTER TABLE audit_tasks ADD COLUMN IF NOT EXISTS callback_url TEXT;
                     CREATE INDEX IF NOT EXISTS idx_audit_tasks_action_created
                     ON audit_tasks (action, created_at DESC);
 
@@ -130,29 +132,39 @@ class PostgresAuditRepository(BaseAuditRepository):
         queue: str,
         scene: str,
         status: TaskStatus = TaskStatus.PENDING,
+        callback_url: str | None = None,
     ) -> AuditTaskRecord:
         now = utc_now_iso()
-        await asyncio.to_thread(self._create_task_sync, task_id, status.value, queue, scene, now)
+        await asyncio.to_thread(
+            self._create_task_sync, task_id, status.value, queue, scene, callback_url, now
+        )
         return AuditTaskRecord(
             task_id=task_id,
             status=status,
             queue=queue,
             scene=scene,
+            callback_url=callback_url,
             created_at=now,
             updated_at=now,
         )
 
     def _create_task_sync(
-        self, task_id: str, status: str, queue: str, scene: str, now: str
+        self,
+        task_id: str,
+        status: str,
+        queue: str,
+        scene: str,
+        callback_url: str | None,
+        now: str,
     ) -> None:
         with self._connect() as conn:
             with conn.cursor() as cur:
                 cur.execute(
                     """
-                    INSERT INTO audit_tasks (task_id, status, queue, scene, created_at, updated_at)
-                    VALUES (%s, %s, %s, %s, %s, %s)
+                    INSERT INTO audit_tasks (task_id, status, queue, scene, callback_url, created_at, updated_at)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s)
                     """,
-                    (task_id, status, queue, scene, now, now),
+                    (task_id, status, queue, scene, callback_url, now, now),
                 )
             conn.commit()
 
@@ -383,6 +395,7 @@ class PostgresAuditRepository(BaseAuditRepository):
             risk_score=row.get("risk_score"),
             summary=row.get("summary"),
             rules_version=row.get("rules_version"),
+            callback_url=row.get("callback_url"),
             error=row.get("error"),
             created_at=row["created_at"],
             updated_at=row["updated_at"],

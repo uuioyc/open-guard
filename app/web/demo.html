@@ -1,0 +1,363 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OpenFeed 社区 · OpenGuard 自动化风控联动演示</title>
+  <style>
+    :root {
+      --bg: #0b1020;
+      --panel: #131b31;
+      --panel-2: #192440;
+      --border: #263459;
+      --text: #e6edf7;
+      --muted: #93a4c7;
+      --accent: #4f7cff;
+      --pass: #16a34a;
+      --throttle: #d97706;
+      --review: #7c3aed;
+      --block: #dc2626;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+    header {
+      display: flex; justify-content: space-between; align-items: center;
+      padding: 14px 28px; background: var(--panel); border-bottom: 1px solid var(--border);
+      position: sticky; top: 0; z-index: 10;
+    }
+    .brand { display: flex; align-items: center; gap: 12px; }
+    .logo {
+      width: 34px; height: 34px; border-radius: 10px;
+      background: linear-gradient(135deg, #16a34a, #4f7cff);
+      display: grid; place-items: center; font-weight: 800; font-size: 15px;
+    }
+    .brand h1 { margin: 0; font-size: 17px; }
+    .brand span { font-size: 12px; color: var(--muted); }
+    .nav-links { display: flex; gap: 14px; align-items: center; font-size: 13px; }
+    .nav-links a { color: #93c5fd; text-decoration: none; }
+    main { max-width: 1320px; margin: 20px auto; padding: 0 22px 48px; }
+    .layout { display: grid; grid-template-columns: 420px 1fr; gap: 20px; align-items: start; }
+    @media (max-width: 980px) { .layout { grid-template-columns: 1fr; } }
+    .card {
+      background: var(--panel); border: 1px solid var(--border);
+      border-radius: 12px; padding: 18px; margin-bottom: 18px;
+    }
+    .card h2 { margin: 0 0 12px; font-size: 15px; color: #fff; }
+    .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
+    input[type="text"], textarea, select {
+      width: 100%; background: #0c1224; color: var(--text);
+      border: 1px solid var(--border); border-radius: 8px; padding: 9px 11px;
+      font-family: inherit; font-size: 13px; margin-bottom: 10px;
+    }
+    textarea { min-height: 82px; resize: vertical; }
+    select { width: auto; margin-bottom: 0; }
+    .btn {
+      padding: 7px 12px; border-radius: 8px; border: 1px solid var(--border);
+      background: var(--panel-2); color: var(--text); cursor: pointer; font-size: 12.5px; font-weight: 600;
+    }
+    .btn:hover { filter: brightness(1.12); }
+    .btn-primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+    .btn-sm { padding: 4px 9px; font-size: 11.5px; }
+    .badge {
+      display: inline-block; padding: 2px 9px; border-radius: 999px;
+      font-size: 11.5px; font-weight: 700; letter-spacing: 0.3px;
+    }
+    .st-auditing { background: rgba(79,124,255,.22); color: #93c5fd; border: 1px solid rgba(79,124,255,.45); }
+    .st-published { background: rgba(22,163,74,.2); color: #4ade80; border: 1px solid rgba(22,163,74,.4); }
+    .st-throttled { background: rgba(217,119,6,.2); color: #fbbf24; border: 1px solid rgba(217,119,6,.45); }
+    .st-pending_review { background: rgba(124,58,237,.25); color: #c4b5fd; border: 1px solid rgba(124,58,237,.5); }
+    .st-taken_down { background: rgba(220,38,38,.2); color: #f87171; border: 1px solid rgba(220,38,38,.45); }
+    .chip {
+      display: inline-block; padding: 1px 7px; border-radius: 5px;
+      background: #1e2d52; color: #93c5fd; font-size: 11px; font-weight: 700; margin-right: 4px;
+    }
+    .post-card {
+      background: #0f162b; border: 1px solid var(--border); border-radius: 11px;
+      padding: 16px; margin-bottom: 14px;
+    }
+    .post-card.taken_down { opacity: 0.72; border-color: rgba(220,38,38,.45); }
+    .post-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; }
+    .post-title { font-size: 15px; font-weight: 700; color: #fff; margin: 4px 0 6px; }
+    .post-meta { font-size: 12px; color: var(--muted); }
+    .audit-bar {
+      background: #0b1122; border: 1px solid var(--border); border-radius: 8px;
+      padding: 8px 11px; font-size: 12px; margin-top: 10px; color: #cbd5e1;
+    }
+    .comments-box { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--border); }
+    .comment-item {
+      background: #131d36; border-radius: 7px; padding: 7px 10px; margin-bottom: 6px; font-size: 12.5px;
+    }
+    .comment-form { display: flex; gap: 8px; margin-top: 8px; }
+    .comment-form input { margin-bottom: 0; flex: 1; }
+    .wh-item {
+      background: #0c1224; border-left: 3px solid var(--accent); border-radius: 6px;
+      padding: 8px 10px; margin-bottom: 8px; font-size: 12px;
+    }
+    .wh-item.block { border-left-color: var(--block); }
+    .wh-item.pass { border-left-color: var(--pass); }
+    .wh-item.review { border-left-color: var(--review); }
+    .muted { color: var(--muted); font-size: 12px; }
+    .toast {
+      position: fixed; right: 24px; bottom: 24px; padding: 12px 16px; border-radius: 10px;
+      background: #1e293b; border: 1px solid var(--accent); color: #fff; font-size: 13px;
+      display: none; z-index: 99; max-width: 420px; box-shadow: 0 10px 28px rgba(0,0,0,.45);
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <div class="logo">OF</div>
+      <div>
+        <h1>OpenFeed 社区 · 自动化风控联动演示</h1>
+        <span>发帖/视频 → Kafka 异步审核 + 签名 Webhook 自动上下架 · 发评论 → 同步毫秒级强拦截</span>
+      </div>
+    </div>
+    <div class="nav-links">
+      <a href="/" target="_blank">🛡️ 打开 OpenGuard 审核工作台 ↗</a>
+      <button class="btn btn-sm" onclick="resetDemo()">清空演示数据</button>
+    </div>
+  </header>
+
+  <main>
+    <div class="layout">
+      <!-- 左侧：发布表单 + Webhook 实时事件流 -->
+      <div>
+        <div class="card">
+          <h2>1. 模拟创作者发布图文 / 短视频（异步 Kafka 闭环）</h2>
+          <div class="row">
+            <span class="muted">一键填例：</span>
+            <button class="btn btn-sm" onclick="preset('safe')">正常风景帖</button>
+            <button class="btn btn-sm" onclick="preset('evasion')">插符对抗帖</button>
+            <button class="btn btn-sm" onclick="preset('l1_scam')">L1 新型刷单</button>
+            <button class="btn btn-sm" onclick="preset('review')">私信灰区待审</button>
+          </div>
+          <input type="text" id="p-author" value="创作者小王" placeholder="作者昵称" />
+          <input type="text" id="p-title" placeholder="帖子标题" />
+          <textarea id="p-content" placeholder="写点什么... 支持同时附带图片或 MP4 视频"></textarea>
+          <input type="file" id="p-file" style="margin-bottom:10px;font-size:12px;color:var(--muted);" />
+          <div class="row" style="justify-content:space-between;">
+            <select id="p-scene">
+              <option value="public_feed">公域流 (严格)</option>
+              <option value="private_chat">私信/圈子 (宽松 · 易进人审)</option>
+            </select>
+            <label style="font-size:12.5px;display:flex;align-items:center;gap:5px;cursor:pointer;">
+              <input type="checkbox" id="p-force-deep" /> 强制 L2 深审
+            </label>
+            <button class="btn btn-primary" onclick="submitPost()">立即发布</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="row" style="justify-content:space-between;margin-bottom:8px;">
+            <h2 style="margin:0;">2. 业务侧实时收到的 Webhook 回调流</h2>
+            <span id="hmac-pill" class="muted">-</span>
+          </div>
+          <div id="wh-list" class="muted">发帖后，OpenGuard 独立 Worker 审完（或人审台改判后）将自动向 <code>/demo/api/webhook</code> 推送回调。</div>
+        </div>
+      </div>
+
+      <!-- 右侧：实时信息流 + 同步评论区 -->
+      <div>
+        <div class="card">
+          <div class="row" style="justify-content:space-between;">
+            <h2 style="margin:0;">社区实时动态流（自动上下架 + 评论同步强拦截）</h2>
+            <button class="btn btn-sm" onclick="refreshState()">手动刷新</button>
+          </div>
+          <div id="feed-list" class="muted">暂无动态，点左侧「一键填例」→「立即发布」体验完整自动化风控闭环！</div>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <div id="toast" class="toast"></div>
+
+  <script>
+    const STATUS_LABEL = {
+      auditing: "⏳ 审核中 (Kafka队列处理中)",
+      published: "✅ 已自动上架",
+      throttled: "⚠️ 已自动限流降权",
+      pending_review: "🟣 已挂起待人审",
+      taken_down: "🚫 已自动下架",
+    };
+
+    function esc(s) {
+      return String(s ?? "")
+        .replace(/&/g, "&amp;").replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    }
+
+    function toast(msg) {
+      const el = document.getElementById("toast");
+      el.textContent = msg;
+      el.style.display = "block";
+      clearTimeout(window._t);
+      window._t = setTimeout(() => el.style.display = "none", 3800);
+    }
+
+    function preset(type) {
+      const title = document.getElementById("p-title");
+      const content = document.getElementById("p-content");
+      const scene = document.getElementById("p-scene");
+      if (type === "safe") {
+        title.value = "秋日公园随手拍";
+        content.value = "周末去公园散步，银杏叶全黄了，风景特别舒服！";
+        scene.value = "public_feed";
+      } else if (type === "evasion") {
+        title.value = "福利速看";
+        content.value = "暗藏 测 ★ 试 - 高 _ 危 ♥ 词，看能不能躲过审核";
+        scene.value = "public_feed";
+      } else if (type === "l1_scam") {
+        title.value = "日结兼职分享";
+        content.value = "点赞兼职日结高额返利，加微信号 vip889966 领取内部名额";
+        scene.value = "public_feed";
+      } else if (type === "review") {
+        title.value = "私信资料交流";
+        content.value = "完整资料私聊加微信 VX:123";
+        scene.value = "private_chat";
+      }
+    }
+
+    async function submitPost() {
+      const fd = new FormData();
+      fd.append("author", document.getElementById("p-author").value || "创作者");
+      fd.append("title", document.getElementById("p-title").value);
+      fd.append("content", document.getElementById("p-content").value);
+      fd.append("scene", document.getElementById("p-scene").value);
+      fd.append("force_deep", String(document.getElementById("p-force-deep").checked));
+      const f = document.getElementById("p-file").files[0];
+      if (f) fd.append("file", f);
+
+      const resp = await fetch("/demo/api/posts", { method: "POST", body: fd });
+      const data = await resp.json();
+      if (!resp.ok) return toast("发布失败: " + (data.detail || resp.status));
+      toast(`已入队 ${data.queue} (task=${data.task_id})，等待自动化 Webhook 回调...`);
+      document.getElementById("p-file").value = "";
+      await refreshState();
+    }
+
+    async function sendComment(postId) {
+      const inp = document.getElementById("cmt-" + postId);
+      const text = inp.value.trim();
+      if (!text) return;
+
+      const resp = await fetch(`/demo/api/posts/${postId}/comments`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ author: "路人甲", content: text }),
+      });
+      const data = await resp.json();
+      if (!resp.ok) return toast("评论请求失败: " + (data.detail || resp.status));
+
+      if (!data.accepted) {
+        toast(`🚫 评论被同步强拦截 (${data.latency_ms}ms | ${(data.stages||[]).join("→")}): ${data.summary}`);
+      } else {
+        inp.value = "";
+        toast(`✅ 评论同步审核通过 (${data.latency_ms}ms | ${data.action.toUpperCase()})`);
+      }
+      await refreshState();
+    }
+
+    async function viralReaudit(postId) {
+      const resp = await fetch(`/demo/api/posts/${postId}/viral-reaudit`, { method: "POST" });
+      const data = await resp.json();
+      if (!resp.ok) return toast("回捞失败: " + (data.detail || resp.status));
+      toast(`🚀 播放量飙升至 ${data.views.toLocaleString()}，已自动触发 L2 深度回捞！`);
+      await refreshState();
+    }
+
+    async function resetDemo() {
+      await fetch("/demo/api/reset", { method: "POST" });
+      toast("演示数据已清空");
+      await refreshState();
+    }
+
+    function renderFeed(posts) {
+      const box = document.getElementById("feed-list");
+      if (!posts.length) {
+        box.innerHTML = `<div class="muted">暂无动态，点左侧「一键填例」→「立即发布」体验完整自动化风控闭环！</div>`;
+        return;
+      }
+      box.innerHTML = posts.map(p => {
+        const stages = (p.stages || []).map(s => `<span class="chip">${esc(s)}</span>`).join("");
+        const commentsHtml = (p.comments || []).map(c => `
+          <div class="comment-item">
+            <strong>${esc(c.author)}</strong>
+            <span class="badge st-${esc(c.status)}" style="margin-left:6px;">${c.status === "published" ? "同步放行" : "待人审"}</span>
+            <span class="muted" style="margin-left:6px;">${(c.stages||[]).join("→")} · ${c.latency_ms}ms</span>
+            <div style="margin-top:3px;">${esc(c.content)}</div>
+          </div>`).join("");
+
+        return `
+          <div class="post-card ${esc(p.status)}">
+            <div class="post-head">
+              <div>
+                <strong>${esc(p.author)}</strong>
+                <span class="muted" style="margin-left:8px;">队列: <code>${esc(p.queue)}</code> · 播放量: ${p.views.toLocaleString()}</span>
+              </div>
+              <span class="badge st-${esc(p.status)}">${STATUS_LABEL[p.status] || esc(p.status)}</span>
+            </div>
+            <div class="post-title">${esc(p.title)}</div>
+            <div style="font-size:13.5px;margin-bottom:6px;">${esc(p.content)}</div>
+            ${p.media_name ? `<div class="muted">📎 附件媒体: <code>${esc(p.media_name)}</code></div>` : ""}
+            <div class="audit-bar">
+              <div>
+                ${stages || '<span class="chip">等待回调</span>'}
+                <span>Task: <code>${esc(p.latest_task_id)}</code></span>
+                ${p.risk_score !== null && p.risk_score !== undefined ? ` · 风险分: <strong>${p.risk_score}</strong>` : ""}
+              </div>
+              <div class="muted" style="margin-top:3px;">${esc(p.summary)}</div>
+              <div class="row" style="margin:8px 0 0;">
+                <button class="btn btn-sm" onclick="viralReaudit('${esc(p.post_id)}')">🚀 模拟流量破10万 (L2回捞)</button>
+                <a href="/" target="_blank" class="btn btn-sm" style="text-decoration:none;">🛡️ 去人审台改判/入黑库 ↗</a>
+              </div>
+            </div>
+            <div class="comments-box">
+              <div class="muted" style="margin-bottom:6px;">评论区（每条评论自动走同步快审 <code>/moderate/sync</code>，&lt;15ms 拦截违规）：</div>
+              ${commentsHtml || '<div class="muted">暂无评论</div>'}
+              <div class="comment-form">
+                <input type="text" id="cmt-${esc(p.post_id)}" placeholder="发条评论试试（例如：写得真好 / 测★试高危词 / 加微信号 vip889966）" />
+                <button class="btn btn-primary btn-sm" onclick="sendComment('${esc(p.post_id)}')">发送评论</button>
+              </div>
+            </div>
+          </div>`;
+      }).join("");
+    }
+
+    function renderWebhooks(events, hmacOn) {
+      document.getElementById("hmac-pill").textContent = hmacOn ? "🔒 HMAC-SHA256 验签已开启" : "🔓 演示无密钥模式";
+      const box = document.getElementById("wh-list");
+      if (!events.length) {
+        box.innerHTML = `<div class="muted">暂无 Webhook 回调事件。</div>`;
+        return;
+      }
+      box.innerHTML = events.map(e => `
+        <div class="wh-item ${esc(e.action)}">
+          <div style="display:flex;justify-content:space-between;">
+            <strong>${esc(e.event)} → ${esc(e.action).toUpperCase()}</strong>
+            <span class="muted">${e.signature_verified === true ? "🔒 验签通过" : ""}</span>
+          </div>
+          <div class="muted">Task: <code>${esc(e.task_id)}</code> · 层级: ${(e.stages||[]).join("→")}</div>
+          <div style="margin-top:2px;">${esc(e.summary)}</div>
+        </div>`).join("");
+    }
+
+    async function refreshState() {
+      const r = await fetch("/demo/api/state");
+      if (!r.ok) return;
+      const d = await r.json();
+      renderFeed(d.posts || []);
+      renderWebhooks(d.webhook_events || [], d.webhook_hmac_enabled);
+    }
+
+    refreshState();
+    setInterval(refreshState, 2000);
+  </script>
+</body>
+</html>

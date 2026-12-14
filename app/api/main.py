@@ -23,6 +23,7 @@ from app.core.models import Action, Modality
 from app.core.pipeline import ModerationPipeline, create_pipeline_from_file
 from app.core.rules import KeywordRule, RulesConfig
 from app.core.webhook import WebhookNotifier
+from app.demo import create_demo_router
 from app.mq import AuditJob, BaseTaskBroker, QueueName, create_broker
 from app.storage import (
     AuditTaskRecord,
@@ -230,7 +231,11 @@ def create_app(
         """异步审核入口：把任务投递进快/慢队列立刻返回 task_id，后续通过 GET /tasks/{task_id} 查结果。"""
         task_id = uuid.uuid4().hex[:16]
         await repo.create_task(
-            task_id=task_id, queue=req.queue, scene=req.scene, status=TaskStatus.PENDING
+            task_id=task_id,
+            queue=req.queue,
+            scene=req.scene,
+            status=TaskStatus.PENDING,
+            callback_url=req.callback_url,
         )
         await broker.publish(
             AuditJob(
@@ -277,7 +282,11 @@ def create_app(
 
         if async_mode:
             await repo.create_task(
-                task_id=task_id, queue=queue_name, scene=scene, status=TaskStatus.PENDING
+                task_id=task_id,
+                queue=queue_name,
+                scene=scene,
+                status=TaskStatus.PENDING,
+                callback_url=callback_url,
             )
             await broker.publish(
                 AuditJob(
@@ -419,6 +428,22 @@ def create_app(
             # 数据飞轮入黑库后，立即通过 Kafka 广播给集群所有独立 Worker 节点生效
             await broker.publish_rule_update(updated_rules)
 
+        # 人工复审改判后，向原业务 callback_url 二次推送 Webhook，自动触发业务侧上架恢复或下架！
+        review_event = {
+            "event": "audit.reviewed",
+            "task_id": task_id,
+            "scene": record.scene,
+            "action": req.decision.value,
+            "risk_score": record.risk_score,
+            "summary": summary,
+            "stages_executed": ["L3_REVIEW"],
+            "rules_version": pipeline.rules_version,
+        }
+        if hasattr(broker, "publish_event"):
+            await broker.publish_event(review_event)
+        if record.callback_url:
+            await notifier.notify(record.callback_url, review_event)
+
         return ReviewDecisionResponse(
             task_id=task_id,
             final_action=req.decision,
@@ -428,6 +453,16 @@ def create_app(
             added_keyword=added_kw,
             rules_version=pipeline.rules_version,
         )
+
+    demo_router, demo_store = create_demo_router(
+        pipeline=pipeline,
+        repo=repo,
+        broker=broker,
+        work_dir=effective_work,
+        webhook_secret=cfg.webhook_secret,
+    )
+    app.include_router(demo_router)
+    app.state.demo_store = demo_store
 
     return app
 
