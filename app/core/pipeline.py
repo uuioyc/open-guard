@@ -4,6 +4,7 @@ import asyncio
 from pathlib import Path
 from typing import Any
 
+from app.core.cache import ModerationResultCache, compute_payload_fingerprint
 from app.core.models import Asset, ModerationReport, RiskHit
 from app.core.rules import RulesConfig, load_rules_file
 from app.detectors import (
@@ -31,6 +32,7 @@ class ModerationPipeline:
         policy: BasePolicy,
         short_circuit_score: float = 0.90,
         gray_low_score: float = 0.40,
+        result_cache: ModerationResultCache | None = None,
     ) -> None:
         self.unpacker_engine = unpacker_engine
         self.detectors = detectors
@@ -39,6 +41,9 @@ class ModerationPipeline:
         self.gray_low_score = gray_low_score
         self.rules_version: str = "init"
         self.current_rules: RulesConfig = RulesConfig()
+        self.result_cache: ModerationResultCache | None = (
+            result_cache if result_cache is not None else ModerationResultCache()
+        )
 
     def reload_rules(self, rules: RulesConfig) -> None:
         """全链路热重载规则配置（以后接上配置中心/Kafka 广播时直接调用此方法）。"""
@@ -59,6 +64,9 @@ class ModerationPipeline:
 
         self.current_rules = rules.model_copy(deep=True)
         self.rules_version = rules.version
+        # 规则一变立刻清理旧缓存，释放内存并杜绝过期结论
+        if self.result_cache is not None:
+            self.result_cache.clear()
 
     async def moderate(
         self,
@@ -67,6 +75,18 @@ class ModerationPipeline:
         scene: str = "public_feed",
         force_deep: bool = False,
     ) -> ModerationReport:
+        # 0. 先查 SHA-256 幂等结果缓存（热点重复投稿 1ms 直出，省掉全部拆包与模型算力！）
+        cache_key: str | None = None
+        if self.result_cache is not None:
+            fp = await asyncio.to_thread(compute_payload_fingerprint, payload)
+            if fp is not None:
+                cache_key = self.result_cache.make_key(
+                    self.rules_version, scene, force_deep, fp
+                )
+                cached = self.result_cache.get(cache_key)
+                if cached is not None:
+                    return cached
+
         # 1. 全模态递归拆包成资产树
         ctx = UnpackContext(work_dir=work_dir)
         asset_tree = await self.unpacker_engine.ingest(payload, ctx)
@@ -103,7 +123,7 @@ class ModerationPipeline:
         # 6. 跨模态融合策略决策
         action, final_score, summary = self.policy.evaluate(asset_tree, hits, scene=scene)
 
-        return ModerationReport(
+        report = ModerationReport(
             action=action,
             risk_score=final_score,
             scene=scene,
@@ -112,6 +132,9 @@ class ModerationPipeline:
             hits=hits,
             asset_tree=asset_tree,
         )
+        if self.result_cache is not None and cache_key is not None:
+            self.result_cache.put(cache_key, report)
+        return report
 
     @staticmethod
     async def _run_tier_concurrently(

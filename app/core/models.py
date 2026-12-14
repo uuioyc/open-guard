@@ -133,8 +133,9 @@ class ModerationReport(BaseModel):
     summary: str
     stages_executed: list[str] = Field(
         default_factory=list,
-        description="实际执行了哪几层漏斗（用来直观看到 L0 短路省钱效果）",
+        description="实际执行了哪几层漏斗（用来直观看到 L0 短路或 CACHE 命中省钱效果）",
     )
+    cache_hit: bool = Field(default=False, description="是否直接命中了 SHA-256 幂等结果缓存")
     hits: list[RiskHit] = Field(default_factory=list)
     asset_tree: Asset
 
