@@ -5,7 +5,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
 
 from app.api.schemas import (
     AsyncModerateRequest,
@@ -91,8 +91,8 @@ def create_app(
 
     app = FastAPI(
         title="OpenGuard 内容安全审核平台",
-        description="开源全模态内容安全引擎（递归拆包 + L0/L1/L2 分级漏斗 + 跨模态策略 + 异步队列）",
-        version="0.1.0",
+        description="开源全模态内容安全引擎（递归拆包 + L0/L1/L2 分级漏斗 + Kafka 分布式集群 + Prometheus 监控）",
+        version="0.2.0",
         lifespan=lifespan,
     )
 
@@ -127,6 +127,7 @@ def create_app(
 
         tenant_id = auth_guard.authenticate(raw_key)
         if tenant_id is None:
+            pipeline.metrics.record_auth_rejected()
             return JSONResponse(
                 status_code=401,
                 content={"detail": "未授权：请提供有效的 X-API-Key 或 Bearer Token"},
@@ -140,6 +141,7 @@ def create_app(
         )
         allowed, remaining, retry_after = rate_limiter.allow(bucket_key)
         if not allowed:
+            pipeline.metrics.record_rate_limited()
             return JSONResponse(
                 status_code=429,
                 content={"detail": f"请求过于频繁，触发限流（请 {retry_after}s 后重试）"},
@@ -173,6 +175,19 @@ def create_app(
             rules_version=pipeline.rules_version,
             dlq_count=len(dlq),
         )
+
+    @app.get("/metrics", response_class=PlainTextResponse, tags=["System"])
+    async def prometheus_metrics() -> PlainTextResponse:
+        """标准 Prometheus 抓取端点（暴露审核总量、P50/P95/P99 耗时、缓存命中率、L2 成本节省率）。"""
+        return PlainTextResponse(
+            content=pipeline.metrics.render_prometheus(),
+            media_type="text/plain; version=0.0.4; charset=utf-8",
+        )
+
+    @app.get("/api/v1/metrics/summary", tags=["System"])
+    async def metrics_summary() -> dict:
+        """JSON 格式监控指标摘要（方便工作台大盘或排查直接查看）。"""
+        return pipeline.metrics.snapshot()
 
     @app.post("/api/v1/moderate/sync", response_model=SyncModerateResponse, tags=["Moderation"])
     async def moderate_sync(req: ModerateRequest) -> SyncModerateResponse:

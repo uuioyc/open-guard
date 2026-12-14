@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from pathlib import Path
 from typing import Any
 
 from app.core.cache import ModerationResultCache, compute_payload_fingerprint
+from app.core.metrics import ModerationMetrics
 from app.core.models import Asset, ModerationReport, RiskHit
 from app.core.rules import RulesConfig, load_rules_file
 from app.detectors import (
@@ -33,6 +35,7 @@ class ModerationPipeline:
         short_circuit_score: float = 0.90,
         gray_low_score: float = 0.40,
         result_cache: ModerationResultCache | None = None,
+        metrics: ModerationMetrics | None = None,
     ) -> None:
         self.unpacker_engine = unpacker_engine
         self.detectors = detectors
@@ -44,6 +47,7 @@ class ModerationPipeline:
         self.result_cache: ModerationResultCache | None = (
             result_cache if result_cache is not None else ModerationResultCache()
         )
+        self.metrics: ModerationMetrics = metrics or ModerationMetrics()
 
     def reload_rules(self, rules: RulesConfig) -> None:
         """全链路热重载规则配置（以后接上配置中心/Kafka 广播时直接调用此方法）。"""
@@ -75,6 +79,8 @@ class ModerationPipeline:
         scene: str = "public_feed",
         force_deep: bool = False,
     ) -> ModerationReport:
+        t0 = time.perf_counter()
+
         # 0. 先查 SHA-256 幂等结果缓存（热点重复投稿 1ms 直出，省掉全部拆包与模型算力！）
         cache_key: str | None = None
         if self.result_cache is not None:
@@ -85,6 +91,7 @@ class ModerationPipeline:
                 )
                 cached = self.result_cache.get(cache_key)
                 if cached is not None:
+                    self.metrics.record_moderation(cached, (time.perf_counter() - t0) * 1000)
                     return cached
 
         # 1. 全模态递归拆包成资产树
@@ -134,6 +141,7 @@ class ModerationPipeline:
         )
         if self.result_cache is not None and cache_key is not None:
             self.result_cache.put(cache_key, report)
+        self.metrics.record_moderation(report, (time.perf_counter() - t0) * 1000)
         return report
 
     @staticmethod
