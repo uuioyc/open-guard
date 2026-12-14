@@ -161,6 +161,86 @@ class SQLiteAuditRepository(BaseAuditRepository):
             )
             conn.commit()
 
+    async def save_completed_task(
+        self,
+        task_id: str,
+        queue: str,
+        scene: str,
+        report: ModerationReport,
+        rules_version: str,
+    ) -> None:
+        await asyncio.to_thread(
+            self._save_completed_task_sync,
+            task_id,
+            queue,
+            scene,
+            report.action.value,
+            report.risk_score,
+            report.summary,
+            rules_version,
+            report.model_dump_json(),
+            utc_now_iso(),
+        )
+
+    def _save_completed_task_sync(
+        self,
+        task_id: str,
+        queue: str,
+        scene: str,
+        action: str,
+        risk_score: float,
+        summary: str,
+        rules_version: str,
+        report_json: str,
+        now: str,
+    ) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO audit_tasks (
+                    task_id, status, queue, scene, action, risk_score,
+                    summary, rules_version, error, report_json, created_at, updated_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)
+                """,
+                (
+                    task_id,
+                    TaskStatus.COMPLETED.value,
+                    queue,
+                    scene,
+                    action,
+                    risk_score,
+                    summary,
+                    rules_version,
+                    report_json,
+                    now,
+                    now,
+                ),
+            )
+            conn.commit()
+
+    async def save_failed_task(
+        self, task_id: str, queue: str, scene: str, error: str
+    ) -> None:
+        await asyncio.to_thread(
+            self._save_failed_task_sync, task_id, queue, scene, error, utc_now_iso()
+        )
+
+    def _save_failed_task_sync(
+        self, task_id: str, queue: str, scene: str, error: str, now: str
+    ) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO audit_tasks (
+                    task_id, status, queue, scene, error, created_at, updated_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (task_id, TaskStatus.FAILED.value, queue, scene, error, now, now),
+            )
+            conn.commit()
+
     async def fail_task(self, task_id: str, error: str) -> None:
         await asyncio.to_thread(self._fail_task_sync, task_id, error, utc_now_iso())
 

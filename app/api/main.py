@@ -88,6 +88,7 @@ def create_app(
             await broker.start(processor.handle)
         yield
         await broker.stop()
+        await repo.close()
 
     app = FastAPI(
         title="OpenGuard 内容安全审核平台",
@@ -191,11 +192,8 @@ def create_app(
 
     @app.post("/api/v1/moderate/sync", response_model=SyncModerateResponse, tags=["Moderation"])
     async def moderate_sync(req: ModerateRequest) -> SyncModerateResponse:
-        """同步快审接口：适合纯文本、小 JSON，毫秒级返回完整审核报告并落库。"""
+        """同步快审接口：适合纯文本、小 JSON，毫秒级返回完整审核报告并单次原子落库。"""
         task_id = uuid.uuid4().hex[:16]
-        await repo.create_task(
-            task_id=task_id, queue="sync", scene=req.scene, status=TaskStatus.RUNNING
-        )
         try:
             report = await pipeline.moderate(
                 payload=req.payload,
@@ -203,9 +201,17 @@ def create_app(
                 scene=req.scene,
                 force_deep=req.force_deep,
             )
-            await repo.complete_task(task_id, report, pipeline.rules_version)
+            await repo.save_completed_task(
+                task_id=task_id,
+                queue="sync",
+                scene=req.scene,
+                report=report,
+                rules_version=pipeline.rules_version,
+            )
         except Exception as exc:
-            await repo.fail_task(task_id, str(exc))
+            await repo.save_failed_task(
+                task_id=task_id, queue="sync", scene=req.scene, error=str(exc)
+            )
             raise HTTPException(status_code=500, detail=f"审核执行失败: {exc}") from exc
 
         return SyncModerateResponse(
@@ -285,13 +291,22 @@ def create_app(
                 task_id=task_id, status=TaskStatus.PENDING, queue=queue_name
             )
 
-        await repo.create_task(
-            task_id=task_id, queue="sync_upload", scene=scene, status=TaskStatus.RUNNING
-        )
-        report = await pipeline.moderate(
-            payload=saved_path, work_dir=effective_work / task_id, scene=scene
-        )
-        await repo.complete_task(task_id, report, pipeline.rules_version)
+        try:
+            report = await pipeline.moderate(
+                payload=saved_path, work_dir=effective_work / task_id, scene=scene
+            )
+            await repo.save_completed_task(
+                task_id=task_id,
+                queue="sync_upload",
+                scene=scene,
+                report=report,
+                rules_version=pipeline.rules_version,
+            )
+        except Exception as exc:
+            await repo.save_failed_task(
+                task_id=task_id, queue="sync_upload", scene=scene, error=str(exc)
+            )
+            raise HTTPException(status_code=500, detail=f"文件审核执行失败: {exc}") from exc
         return SyncModerateResponse(
             task_id=task_id, rules_version=pipeline.rules_version, report=report
         )

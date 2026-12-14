@@ -72,6 +72,37 @@ class BaseAuditRepository(ABC):
         self, task_id: str, report: ModerationReport, rules_version: str
     ) -> None: ...
 
+    async def save_completed_task(
+        self,
+        task_id: str,
+        queue: str,
+        scene: str,
+        report: ModerationReport,
+        rules_version: str,
+    ) -> None:
+        """同步链路单次落库优化接口（子类可覆写为单条 INSERT，减少一半 DB 往返与事务刷盘）。"""
+        await self.create_task(
+            task_id=task_id, queue=queue, scene=scene, status=TaskStatus.RUNNING
+        )
+        await self.complete_task(task_id=task_id, report=report, rules_version=rules_version)
+
+    async def save_failed_task(
+        self,
+        task_id: str,
+        queue: str,
+        scene: str,
+        error: str,
+    ) -> None:
+        """同步链路异常单次落库接口。"""
+        await self.create_task(
+            task_id=task_id, queue=queue, scene=scene, status=TaskStatus.RUNNING
+        )
+        await self.fail_task(task_id=task_id, error=error)
+
+    async def close(self) -> None:
+        """释放底层连接池等持久化资源（优雅停机时调用）。"""
+        return None
+
     @abstractmethod
     async def fail_task(self, task_id: str, error: str) -> None: ...
 

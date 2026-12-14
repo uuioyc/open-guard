@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import asyncio
-import json
+from collections.abc import Iterator
+from contextlib import contextmanager
+import threading
 from typing import Any
 
 from app.core.models import Action, ModerationReport
@@ -19,13 +21,57 @@ class PostgresAuditRepository(BaseAuditRepository):
     """
     生产级 PostgreSQL 仓储驱动（使用 JSONB 存储完整审核报告与资产树）：
     - 仅在配置 OPENGUARD_DATABASE_URL=postgresql://... 时按需加载 psycopg
+    - 内置 psycopg_pool 常驻连接池（消除每次请求 TCP 握手 + SCRAM 鉴权开销）
+    - 同步链路支持单条 INSERT 原子落库（save_completed_task），减少 50% DB 往返
     - 表结构带 action + created_at 索引，支持人审队列毫秒级分页查询
     """
 
-    def __init__(self, dsn: str) -> None:
+    def __init__(
+        self,
+        dsn: str,
+        pool_min_size: int = 4,
+        pool_max_size: int = 16,
+        pool: Any = None,
+    ) -> None:
         self.dsn = dsn
+        self.pool_min_size = max(1, pool_min_size)
+        self.pool_max_size = max(self.pool_min_size, pool_max_size)
+        self._pool: Any = pool
+        self._pool_lock = threading.Lock()
+        self._pool_checked = pool is not None
 
-    def _connect(self):
+    def _get_or_create_pool(self) -> Any:
+        if self._pool_checked:
+            return self._pool
+        with self._pool_lock:
+            if self._pool_checked:
+                return self._pool
+            try:
+                from psycopg.rows import dict_row  # type: ignore[import-not-found]
+                from psycopg_pool import ConnectionPool  # type: ignore[import-not-found]
+            except ImportError:
+                self._pool = None
+                self._pool_checked = True
+                return None
+
+            self._pool = ConnectionPool(
+                conninfo=self.dsn,
+                min_size=self.pool_min_size,
+                max_size=self.pool_max_size,
+                kwargs={"row_factory": dict_row},
+                open=True,
+            )
+            self._pool_checked = True
+            return self._pool
+
+    @contextmanager
+    def _connect(self) -> Iterator[Any]:
+        pool = self._get_or_create_pool()
+        if pool is not None:
+            with pool.connection() as conn:
+                yield conn
+            return
+
         try:
             import psycopg  # type: ignore[import-not-found]
             from psycopg.rows import dict_row  # type: ignore[import-not-found]
@@ -33,7 +79,14 @@ class PostgresAuditRepository(BaseAuditRepository):
             raise RuntimeError(
                 "使用 PostgreSQL 仓储需要安装可选依赖: pip install -e '.[prod]'"
             ) from exc
-        return psycopg.connect(self.dsn, row_factory=dict_row)
+        with psycopg.connect(self.dsn, row_factory=dict_row) as conn:
+            yield conn
+
+    async def close(self) -> None:
+        if self._pool is not None and hasattr(self._pool, "close"):
+            await asyncio.to_thread(self._pool.close)
+            self._pool = None
+            self._pool_checked = False
 
     async def init_db(self) -> None:
         await asyncio.to_thread(self._init_db_sync)
@@ -161,6 +214,88 @@ class PostgresAuditRepository(BaseAuditRepository):
                 )
             conn.commit()
 
+    async def save_completed_task(
+        self,
+        task_id: str,
+        queue: str,
+        scene: str,
+        report: ModerationReport,
+        rules_version: str,
+    ) -> None:
+        await asyncio.to_thread(
+            self._save_completed_task_sync,
+            task_id,
+            queue,
+            scene,
+            report.action.value,
+            report.risk_score,
+            report.summary,
+            rules_version,
+            report.model_dump_json(),
+            utc_now_iso(),
+        )
+
+    def _save_completed_task_sync(
+        self,
+        task_id: str,
+        queue: str,
+        scene: str,
+        action: str,
+        risk_score: float,
+        summary: str,
+        rules_version: str,
+        report_json: str,
+        now: str,
+    ) -> None:
+        with self._connect() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    INSERT INTO audit_tasks (
+                        task_id, status, queue, scene, action, risk_score,
+                        summary, rules_version, error, report_json, created_at, updated_at
+                    )
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, NULL, %s::jsonb, %s, %s)
+                    """,
+                    (
+                        task_id,
+                        TaskStatus.COMPLETED.value,
+                        queue,
+                        scene,
+                        action,
+                        risk_score,
+                        summary,
+                        rules_version,
+                        report_json,
+                        now,
+                        now,
+                    ),
+                )
+            conn.commit()
+
+    async def save_failed_task(
+        self, task_id: str, queue: str, scene: str, error: str
+    ) -> None:
+        await asyncio.to_thread(
+            self._save_failed_task_sync, task_id, queue, scene, error, utc_now_iso()
+        )
+
+    def _save_failed_task_sync(
+        self, task_id: str, queue: str, scene: str, error: str, now: str
+    ) -> None:
+        with self._connect() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    INSERT INTO audit_tasks (
+                        task_id, status, queue, scene, error, created_at, updated_at
+                    )
+                    VALUES (%s, %s, %s, %s, %s, %s, %s)
+                    """,
+                    (task_id, TaskStatus.FAILED.value, queue, scene, error, now, now),
+                )
+            conn.commit()
+
     async def fail_task(self, task_id: str, error: str) -> None:
         await asyncio.to_thread(self._fail_task_sync, task_id, error, utc_now_iso())
 
@@ -238,7 +373,7 @@ class PostgresAuditRepository(BaseAuditRepository):
             if isinstance(raw_report, str):
                 report = ModerationReport.model_validate_json(raw_report)
             else:
-                report = ModerationReport.model_validate(json.loads(json.dumps(raw_report)))
+                report = ModerationReport.model_validate(raw_report)
         return AuditTaskRecord(
             task_id=row["task_id"],
             status=TaskStatus(row["status"]),
@@ -293,7 +428,7 @@ class PostgresAuditRepository(BaseAuditRepository):
             return None
         if isinstance(raw, str):
             return RulesConfig.model_validate_json(raw)
-        return RulesConfig.model_validate(json.loads(json.dumps(raw)))
+        return RulesConfig.model_validate(raw)
 
     def _get_latest_rules_sync(self) -> Any:
         with self._connect() as conn:
@@ -310,7 +445,7 @@ class PostgresAuditRepository(BaseAuditRepository):
             cfg = (
                 RulesConfig.model_validate_json(raw)
                 if isinstance(raw, str)
-                else RulesConfig.model_validate(json.loads(json.dumps(raw)))
+                else RulesConfig.model_validate(raw)
             )
             entries.append(
                 RuleHistoryEntry(

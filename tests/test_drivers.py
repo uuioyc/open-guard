@@ -1,12 +1,16 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import contextmanager
 import json
+import tempfile
 import unittest
 from dataclasses import dataclass
+from pathlib import Path
 
+from app.core.models import Action, Asset, Modality, ModerationReport
 from app.mq import AuditJob, InMemoryTaskBroker, KafkaTaskBroker, create_broker
-from app.storage import PostgresAuditRepository, SQLiteAuditRepository, create_repository
+from app.storage import PostgresAuditRepository, SQLiteAuditRepository, TaskStatus, create_repository
 
 
 @dataclass
@@ -103,6 +107,90 @@ class TestDriversAndFactory(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(broker.dead_letter_queue), 1)
         self.assertEqual(broker.dead_letter_queue[0][0].task_id, "bad_video")
         self.assertEqual(cluster.topics["audit.dlq"][0].key, b"bad_video")
+
+    async def test_postgres_repository_uses_connection_pool_and_single_write(self) -> None:
+        executed_sql: list[str] = []
+
+        class FakeCursor:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def execute(self, sql: str, params=None):
+                executed_sql.append(sql.strip())
+
+        class FakeConn:
+            def __init__(self) -> None:
+                self.commits = 0
+
+            def cursor(self):
+                return FakeCursor()
+
+            def commit(self) -> None:
+                self.commits += 1
+
+        class FakePool:
+            def __init__(self) -> None:
+                self.borrows = 0
+                self.closed = False
+                self.conn = FakeConn()
+
+            @contextmanager
+            def connection(self):
+                self.borrows += 1
+                yield self.conn
+
+            def close(self) -> None:
+                self.closed = True
+
+        pool = FakePool()
+        repo = PostgresAuditRepository("postgresql://u:p@localhost:5432/db", pool=pool)
+        report = ModerationReport(
+            action=Action.PASS,
+            risk_score=0.0,
+            scene="public_feed",
+            summary="正常",
+            stages_executed=["L0"],
+            asset_tree=Asset(modality=Modality.TEXT, source_path="$", content="ok"),
+        )
+        await repo.save_completed_task("t_pg_1", "sync", "public_feed", report, "v1")
+        self.assertEqual(pool.borrows, 1)
+        self.assertEqual(pool.conn.commits, 1)
+        self.assertEqual(len(executed_sql), 1)
+        self.assertTrue(executed_sql[0].startswith("INSERT INTO audit_tasks"))
+
+        await repo.close()
+        self.assertTrue(pool.closed)
+
+    async def test_sqlite_repository_single_write_completed_and_failed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = SQLiteAuditRepository(Path(tmp) / "single_write.db")
+            await repo.init_db()
+            report = ModerationReport(
+                action=Action.BLOCK,
+                risk_score=0.95,
+                scene="public_feed",
+                summary="拦截",
+                stages_executed=["L0"],
+                asset_tree=Asset(modality=Modality.TEXT, source_path="$", content="bad"),
+            )
+            await repo.save_completed_task("t_ok", "sync", "public_feed", report, "v1")
+            await repo.save_failed_task("t_err", "sync", "public_feed", "boom")
+
+            ok_rec = await repo.get_task("t_ok")
+            err_rec = await repo.get_task("t_err")
+            self.assertIsNotNone(ok_rec)
+            assert ok_rec is not None
+            self.assertEqual(ok_rec.status, TaskStatus.COMPLETED)
+            self.assertEqual(ok_rec.action, Action.BLOCK)
+            self.assertIsNotNone(ok_rec.report)
+
+            self.assertIsNotNone(err_rec)
+            assert err_rec is not None
+            self.assertEqual(err_rec.status, TaskStatus.FAILED)
+            self.assertEqual(err_rec.error, "boom")
 
 
 if __name__ == "__main__":

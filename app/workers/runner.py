@@ -154,6 +154,7 @@ async def run_standalone_worker(
     finally:
         logger.info("正在优雅关闭 Worker...")
         await broker.stop()
+        await repo.close()
 
 
 def main() -> None:
