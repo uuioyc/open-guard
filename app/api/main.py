@@ -23,7 +23,13 @@ from app.core.pipeline import ModerationPipeline, create_pipeline_from_file
 from app.core.rules import KeywordRule, RulesConfig
 from app.core.webhook import WebhookNotifier
 from app.mq import AuditJob, BaseTaskBroker, QueueName, create_broker
-from app.storage import AuditTaskRecord, BaseAuditRepository, TaskStatus, create_repository
+from app.storage import (
+    AuditTaskRecord,
+    BaseAuditRepository,
+    RuleHistoryEntry,
+    TaskStatus,
+    create_repository,
+)
 from app.workers import AuditJobProcessor
 
 UPLOAD_CHUNK_BYTES = 1024 * 1024  # 每次流式读取 1MB，防止大视频撑爆内存
@@ -69,6 +75,13 @@ def create_app(
     async def lifespan(_app: FastAPI):
         effective_work.mkdir(parents=True, exist_ok=True)
         await repo.init_db()
+        # 启动时优先从数据库恢复最新持久化的规则与黑库；首次启动则用本地规则文件初始化入库
+        stored_rules = await repo.get_latest_rules()
+        if stored_rules is not None:
+            pipeline.reload_rules(stored_rules)
+        else:
+            await repo.save_rules(pipeline.current_rules, updated_by="bootstrap")
+
         # 分布式生产模式下可设 OPENGUARD_ENABLE_EMBEDDED_WORKER=false，由独立 worker 容器专职消费 Kafka
         if cfg.enable_embedded_worker:
             await broker.start(processor.handle)
@@ -230,8 +243,16 @@ def create_app(
         """查看当前生效的风控规则配置（词库、白名单、黑库、场景阈值）。"""
         return pipeline.current_rules
 
+    @app.get("/api/v1/rules/history", response_model=list[RuleHistoryEntry], tags=["Rules"])
+    async def list_rule_history(
+        limit: int = Query(20, ge=1, le=100),
+    ) -> list[RuleHistoryEntry]:
+        """查看规则变更审计历史（版本、操作来源、词条与黑库数量、生效时间）。"""
+        return await repo.list_rule_history(limit=limit)
+
     @app.post("/api/v1/rules/reload", response_model=RulesReloadResponse, tags=["Rules"])
     async def reload_rules(new_rules: RulesConfig) -> RulesReloadResponse:
+        await repo.save_rules(new_rules, updated_by="api_reload")
         pipeline.reload_rules(new_rules)
         return RulesReloadResponse(
             ok=True,
@@ -299,6 +320,7 @@ def create_app(
 
         if need_reload:
             updated_rules.version = f"{updated_rules.version.split('+rev')[0]}+rev-{task_id[:6]}"
+            await repo.save_rules(updated_rules, updated_by=f"review:{task_id[:8]}")
             pipeline.reload_rules(updated_rules)
 
         return ReviewDecisionResponse(

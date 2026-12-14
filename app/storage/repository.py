@@ -8,7 +8,14 @@ from pathlib import Path
 from typing import Any
 
 from app.core.models import Action, ModerationReport
-from app.storage.base import AuditTaskRecord, BaseAuditRepository, TaskStatus, utc_now_iso
+from app.core.rules import RulesConfig
+from app.storage.base import (
+    AuditTaskRecord,
+    BaseAuditRepository,
+    RuleHistoryEntry,
+    TaskStatus,
+    utc_now_iso,
+)
 
 
 class SQLiteAuditRepository(BaseAuditRepository):
@@ -51,6 +58,17 @@ class SQLiteAuditRepository(BaseAuditRepository):
                     report_json TEXT,
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL
+                )
+                """
+            )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS audit_rules (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    version TEXT NOT NULL,
+                    updated_by TEXT NOT NULL,
+                    rules_json TEXT NOT NULL,
+                    created_at TEXT NOT NULL
                 )
                 """
             )
@@ -228,3 +246,68 @@ class SQLiteAuditRepository(BaseAuditRepository):
             updated_at=row["updated_at"],
             report=report,
         )
+
+    async def save_rules(
+        self, rules: RulesConfig, updated_by: str = "system"
+    ) -> RuleHistoryEntry:
+        now = utc_now_iso()
+        row_id = await asyncio.to_thread(
+            self._save_rules_sync, rules.version, updated_by, rules.model_dump_json(), now
+        )
+        return RuleHistoryEntry(
+            id=row_id,
+            version=rules.version,
+            updated_by=updated_by,
+            keyword_count=len(rules.keywords),
+            blacklist_count=len(rules.blacklisted_hashes) + len(rules.blacklisted_image_dhashes),
+            created_at=now,
+        )
+
+    def _save_rules_sync(
+        self, version: str, updated_by: str, rules_json: str, now: str
+    ) -> int:
+        with self._connect() as conn:
+            cur = conn.execute(
+                """
+                INSERT INTO audit_rules (version, updated_by, rules_json, created_at)
+                VALUES (?, ?, ?, ?)
+                """,
+                (version, updated_by, rules_json, now),
+            )
+            conn.commit()
+            return int(cur.lastrowid or 0)
+
+    async def get_latest_rules(self) -> RulesConfig | None:
+        raw = await asyncio.to_thread(self._get_latest_rules_sync)
+        return RulesConfig.model_validate_json(raw) if raw else None
+
+    def _get_latest_rules_sync(self) -> str | None:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT rules_json FROM audit_rules ORDER BY id DESC LIMIT 1"
+            ).fetchone()
+            return str(row["rules_json"]) if row else None
+
+    async def list_rule_history(self, limit: int = 20) -> list[RuleHistoryEntry]:
+        rows = await asyncio.to_thread(self._list_rule_history_sync, limit)
+        entries: list[RuleHistoryEntry] = []
+        for r in rows:
+            cfg = RulesConfig.model_validate_json(r["rules_json"])
+            entries.append(
+                RuleHistoryEntry(
+                    id=int(r["id"]),
+                    version=r["version"],
+                    updated_by=r["updated_by"],
+                    keyword_count=len(cfg.keywords),
+                    blacklist_count=len(cfg.blacklisted_hashes) + len(cfg.blacklisted_image_dhashes),
+                    created_at=r["created_at"],
+                )
+            )
+        return entries
+
+    def _list_rule_history_sync(self, limit: int) -> list[dict[str, Any]]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM audit_rules ORDER BY id DESC LIMIT ?", (limit,)
+            ).fetchall()
+            return [dict(r) for r in rows]

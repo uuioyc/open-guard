@@ -114,6 +114,10 @@ async def run_standalone_worker(
     )
 
     await repo.init_db()
+    # 独立 Worker 启动时优先加载数据库里最新持久化的规则与黑库，确保扩容节点与集群一致
+    stored_rules = await repo.get_latest_rules()
+    if stored_rules is not None:
+        pipeline.reload_rules(stored_rules)
     await broker.start(processor.handle, queues=queues)
     logger.info(
         "OpenGuard 独立 Worker 已启动 | broker=%s | queues=%s | rules_version=%s",

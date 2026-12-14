@@ -7,6 +7,7 @@ from enum import Enum
 from pydantic import BaseModel
 
 from app.core.models import Action, ModerationReport
+from app.core.rules import RulesConfig
 
 
 class TaskStatus(str, Enum):
@@ -31,6 +32,17 @@ class AuditTaskRecord(BaseModel):
     created_at: str
     updated_at: str
     report: ModerationReport | None = None
+
+
+class RuleHistoryEntry(BaseModel):
+    """规则变更审计记录（记录每一次热更新/人审入黑的版本、操作人和时间）。"""
+
+    id: int
+    version: str
+    updated_by: str
+    keyword_count: int
+    blacklist_count: int
+    created_at: str
 
 
 def utc_now_iso() -> str:
@@ -75,3 +87,14 @@ class BaseAuditRepository(ABC):
     async def update_review_decision(
         self, task_id: str, action: Action, summary: str
     ) -> AuditTaskRecord | None: ...
+
+    @abstractmethod
+    async def save_rules(
+        self, rules: RulesConfig, updated_by: str = "system"
+    ) -> RuleHistoryEntry: ...
+
+    @abstractmethod
+    async def get_latest_rules(self) -> RulesConfig | None: ...
+
+    @abstractmethod
+    async def list_rule_history(self, limit: int = 20) -> list[RuleHistoryEntry]: ...

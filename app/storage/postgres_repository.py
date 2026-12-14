@@ -5,7 +5,14 @@ import json
 from typing import Any
 
 from app.core.models import Action, ModerationReport
-from app.storage.base import AuditTaskRecord, BaseAuditRepository, TaskStatus, utc_now_iso
+from app.core.rules import RulesConfig
+from app.storage.base import (
+    AuditTaskRecord,
+    BaseAuditRepository,
+    RuleHistoryEntry,
+    TaskStatus,
+    utc_now_iso,
+)
 
 
 class PostgresAuditRepository(BaseAuditRepository):
@@ -52,6 +59,14 @@ class PostgresAuditRepository(BaseAuditRepository):
                     );
                     CREATE INDEX IF NOT EXISTS idx_audit_tasks_action_created
                     ON audit_tasks (action, created_at DESC);
+
+                    CREATE TABLE IF NOT EXISTS audit_rules (
+                        id BIGSERIAL PRIMARY KEY,
+                        version TEXT NOT NULL,
+                        updated_by TEXT NOT NULL,
+                        rules_json JSONB NOT NULL,
+                        created_at TEXT NOT NULL
+                    );
                     """
                 )
             conn.commit()
@@ -238,3 +253,79 @@ class PostgresAuditRepository(BaseAuditRepository):
             updated_at=row["updated_at"],
             report=report,
         )
+
+    async def save_rules(
+        self, rules: RulesConfig, updated_by: str = "system"
+    ) -> RuleHistoryEntry:
+        now = utc_now_iso()
+        row_id = await asyncio.to_thread(
+            self._save_rules_sync, rules.version, updated_by, rules.model_dump_json(), now
+        )
+        return RuleHistoryEntry(
+            id=row_id,
+            version=rules.version,
+            updated_by=updated_by,
+            keyword_count=len(rules.keywords),
+            blacklist_count=len(rules.blacklisted_hashes) + len(rules.blacklisted_image_dhashes),
+            created_at=now,
+        )
+
+    def _save_rules_sync(
+        self, version: str, updated_by: str, rules_json: str, now: str
+    ) -> int:
+        with self._connect() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    INSERT INTO audit_rules (version, updated_by, rules_json, created_at)
+                    VALUES (%s, %s, %s::jsonb, %s)
+                    RETURNING id
+                    """,
+                    (version, updated_by, rules_json, now),
+                )
+                row = cur.fetchone()
+            conn.commit()
+            return int(row["id"]) if row else 0
+
+    async def get_latest_rules(self) -> RulesConfig | None:
+        raw = await asyncio.to_thread(self._get_latest_rules_sync)
+        if raw is None:
+            return None
+        if isinstance(raw, str):
+            return RulesConfig.model_validate_json(raw)
+        return RulesConfig.model_validate(json.loads(json.dumps(raw)))
+
+    def _get_latest_rules_sync(self) -> Any:
+        with self._connect() as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT rules_json FROM audit_rules ORDER BY id DESC LIMIT 1")
+                row = cur.fetchone()
+                return row["rules_json"] if row else None
+
+    async def list_rule_history(self, limit: int = 20) -> list[RuleHistoryEntry]:
+        rows = await asyncio.to_thread(self._list_rule_history_sync, limit)
+        entries: list[RuleHistoryEntry] = []
+        for r in rows:
+            raw = r["rules_json"]
+            cfg = (
+                RulesConfig.model_validate_json(raw)
+                if isinstance(raw, str)
+                else RulesConfig.model_validate(json.loads(json.dumps(raw)))
+            )
+            entries.append(
+                RuleHistoryEntry(
+                    id=int(r["id"]),
+                    version=r["version"],
+                    updated_by=r["updated_by"],
+                    keyword_count=len(cfg.keywords),
+                    blacklist_count=len(cfg.blacklisted_hashes) + len(cfg.blacklisted_image_dhashes),
+                    created_at=r["created_at"],
+                )
+            )
+        return entries
+
+    def _list_rule_history_sync(self, limit: int) -> list[dict[str, Any]]:
+        with self._connect() as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT * FROM audit_rules ORDER BY id DESC LIMIT %s", (limit,))
+                return [dict(r) for r in cur.fetchall()]
