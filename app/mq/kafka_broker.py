@@ -2,9 +2,14 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
+import uuid
 from typing import Any
 
-from app.mq.broker import AuditJob, BaseTaskBroker, JobHandler, QueueName
+from app.core.rules import RulesConfig
+from app.mq.broker import AuditJob, BaseTaskBroker, JobHandler, QueueName, RuleSyncHandler
+
+logger = logging.getLogger("openguard.kafka")
 
 
 class KafkaTaskBroker(BaseTaskBroker):
@@ -25,19 +30,25 @@ class KafkaTaskBroker(BaseTaskBroker):
         group_id: str = "openguard-workers",
         dlq_topic: str = "audit.dlq",
         events_topic: str = "audit.events",
+        rules_sync_topic: str = "audit.rules.sync",
         producer: Any = None,
         consumers: dict[QueueName, Any] | None = None,
+        rule_sync_consumer: Any = None,
     ) -> None:
         self.bootstrap_servers = bootstrap_servers
         self.group_id = group_id
         self.dlq_topic = dlq_topic
         self.events_topic = events_topic
+        self.rules_sync_topic = rules_sync_topic
 
         # 允许测试时注入假 Producer/Consumer，生产环境自动创建真实 aiokafka 实例
         self._producer = producer
         self._consumers: dict[QueueName, Any] = dict(consumers) if consumers else {}
+        self._rule_sync_consumer = rule_sync_consumer
+        self._rule_sync_task: asyncio.Task[None] | None = None
         self._workers: list[asyncio.Task[None]] = []
         self._running = False
+        self._rule_sync_running = False
         self.dead_letter_queue: list[tuple[AuditJob, str]] = []
 
     def _import_aiokafka(self):
@@ -80,6 +91,59 @@ class KafkaTaskBroker(BaseTaskBroker):
             value=json.dumps(event, ensure_ascii=False).encode("utf-8"),
         )
 
+    async def publish_rule_update(self, rules: RulesConfig) -> None:
+        """把最新规则快照广播到 audit.rules.sync，通知集群所有独立 Worker 秒级热重载。"""
+        producer = await self._ensure_producer()
+        await producer.send_and_wait(
+            topic=self.rules_sync_topic,
+            key=rules.version.encode("utf-8"),
+            value=rules.model_dump_json().encode("utf-8"),
+        )
+
+    async def start_rule_sync(self, handler: RuleSyncHandler) -> None:
+        """
+        订阅 audit.rules.sync 广播主题：
+        关键设计：每个 Worker 实例使用【唯一随机 group_id】，实现 Kafka 异组扇出广播，
+        确保 worker-fast、worker-heavy-1、worker-heavy-2 等所有节点都能收到同一份规则更新！
+        """
+        if self._rule_sync_running:
+            return
+        if self._rule_sync_consumer is None:
+            _, AIOKafkaConsumer = self._import_aiokafka()
+            unique_group = f"openguard-rules-sync-{uuid.uuid4().hex[:10]}"
+            self._rule_sync_consumer = AIOKafkaConsumer(
+                self.rules_sync_topic,
+                bootstrap_servers=self.bootstrap_servers,
+                group_id=unique_group,
+                enable_auto_commit=True,
+                auto_offset_reset="latest",  # 启动时已从 DB 加载最新规则，只需监听之后的增量广播
+            )
+            await self._rule_sync_consumer.start()
+
+        self._rule_sync_running = True
+        self._rule_sync_task = asyncio.create_task(
+            self._rule_sync_loop(self._rule_sync_consumer, handler),
+            name="kafka-rule-sync",
+        )
+
+    async def _rule_sync_loop(self, consumer: Any, handler: RuleSyncHandler) -> None:
+        while self._rule_sync_running:
+            batches = await consumer.getmany(timeout_ms=500, max_records=10)
+            if not batches:
+                continue
+            for _tp, records in batches.items():
+                for record in records:
+                    try:
+                        raw = (
+                            record.value.decode("utf-8")
+                            if isinstance(record.value, (bytes, bytearray))
+                            else str(record.value)
+                        )
+                        new_rules = RulesConfig.model_validate_json(raw)
+                        await handler(new_rules)
+                    except Exception as exc:  # noqa: BLE001
+                        logger.warning("解析 audit.rules.sync 广播消息失败: %s", exc)
+
     async def start(
         self,
         handler: JobHandler,
@@ -114,16 +178,25 @@ class KafkaTaskBroker(BaseTaskBroker):
 
     async def stop(self) -> None:
         self._running = False
-        for worker in self._workers:
+        self._rule_sync_running = False
+        tasks = list(self._workers)
+        if self._rule_sync_task is not None:
+            tasks.append(self._rule_sync_task)
+        for worker in tasks:
             worker.cancel()
-        if self._workers:
-            await asyncio.gather(*self._workers, return_exceptions=True)
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
         self._workers.clear()
+        self._rule_sync_task = None
 
         for consumer in self._consumers.values():
             if hasattr(consumer, "stop"):
                 await consumer.stop()
         self._consumers.clear()
+
+        if self._rule_sync_consumer is not None and hasattr(self._rule_sync_consumer, "stop"):
+            await self._rule_sync_consumer.stop()
+            self._rule_sync_consumer = None
 
         if self._producer is not None and hasattr(self._producer, "stop"):
             await self._producer.stop()

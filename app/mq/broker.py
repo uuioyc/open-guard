@@ -7,6 +7,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel
 
+from app.core.rules import RulesConfig
+
 QueueName = Literal["audit.fast", "audit.heavy"]
 
 
@@ -24,6 +26,7 @@ class AuditJob(BaseModel):
 
 
 JobHandler = Callable[[AuditJob], Awaitable[None]]
+RuleSyncHandler = Callable[[RulesConfig], Awaitable[None]]
 
 
 class BaseTaskBroker(ABC):
@@ -49,6 +52,12 @@ class BaseTaskBroker(ABC):
     async def stop(self) -> None:
         """优雅关闭后台消费者 Worker。"""
 
+    async def publish_rule_update(self, rules: RulesConfig) -> None:
+        """广播规则热更新消息到 audit.rules.sync（子类按需实现）。"""
+
+    async def start_rule_sync(self, handler: RuleSyncHandler) -> None:
+        """订阅 audit.rules.sync 广播主题，实现多 Worker 节点秒级热同步。"""
+
 
 class InMemoryTaskBroker(BaseTaskBroker):
     """
@@ -65,9 +74,19 @@ class InMemoryTaskBroker(BaseTaskBroker):
         self._workers: list[asyncio.Task[None]] = []
         self._running = False
         self.dead_letter_queue: list[tuple[AuditJob, str]] = []
+        self._rule_sync_handlers: list[RuleSyncHandler] = []
 
     async def publish(self, job: AuditJob) -> None:
         await self._queues[job.queue].put(job)
+
+    async def publish_rule_update(self, rules: RulesConfig) -> None:
+        """内存模式扇出广播：把最新规则推送给所有已注册的 Worker 订阅者。"""
+        for handler in list(self._rule_sync_handlers):
+            await handler(rules.model_copy(deep=True))
+
+    async def start_rule_sync(self, handler: RuleSyncHandler) -> None:
+        if handler not in self._rule_sync_handlers:
+            self._rule_sync_handlers.append(handler)
 
     async def start(
         self,

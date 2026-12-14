@@ -8,6 +8,7 @@ from pathlib import Path
 
 from app.core.config import AppSettings
 from app.core.pipeline import ModerationPipeline, create_pipeline_from_file
+from app.core.rules import RulesConfig
 from app.core.webhook import WebhookNotifier
 from app.mq import AuditJob, BaseTaskBroker, QueueName, create_broker
 from app.storage import BaseAuditRepository, create_repository
@@ -118,7 +119,18 @@ async def run_standalone_worker(
     stored_rules = await repo.get_latest_rules()
     if stored_rules is not None:
         pipeline.reload_rules(stored_rules)
+
+    async def on_rule_update(new_rules: RulesConfig) -> None:
+        if new_rules.version != pipeline.rules_version:
+            pipeline.reload_rules(new_rules)
+            logger.info(
+                "收到 Kafka 规则同步广播，Worker 已完成热重载 | version=%s | keywords=%d",
+                new_rules.version,
+                len(new_rules.keywords),
+            )
+
     await broker.start(processor.handle, queues=queues)
+    await broker.start_rule_sync(on_rule_update)
     logger.info(
         "OpenGuard 独立 Worker 已启动 | broker=%s | queues=%s | rules_version=%s",
         cfg.broker_backend,

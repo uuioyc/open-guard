@@ -254,6 +254,8 @@ def create_app(
     async def reload_rules(new_rules: RulesConfig) -> RulesReloadResponse:
         await repo.save_rules(new_rules, updated_by="api_reload")
         pipeline.reload_rules(new_rules)
+        # 广播到 Kafka audit.rules.sync，通知所有独立运行的 worker-fast / worker-heavy 容器秒级同步
+        await broker.publish_rule_update(new_rules)
         return RulesReloadResponse(
             ok=True,
             rules_version=pipeline.rules_version,
@@ -322,6 +324,8 @@ def create_app(
             updated_rules.version = f"{updated_rules.version.split('+rev')[0]}+rev-{task_id[:6]}"
             await repo.save_rules(updated_rules, updated_by=f"review:{task_id[:8]}")
             pipeline.reload_rules(updated_rules)
+            # 数据飞轮入黑库后，立即通过 Kafka 广播给集群所有独立 Worker 节点生效
+            await broker.publish_rule_update(updated_rules)
 
         return ReviewDecisionResponse(
             task_id=task_id,
