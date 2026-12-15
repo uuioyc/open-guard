@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import threading
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -28,6 +29,7 @@ class ImageOcrUnpacker(BaseUnpacker):
         self._custom_ocr_fn = ocr_fn
         self._rapid_ocr: Any = None
         self._rapid_ocr_checked = False
+        self._ocr_lock = threading.Lock()
 
     def can_handle(self, asset: Asset) -> bool:
         return asset.modality == Modality.IMAGE and bool(asset.file_path)
@@ -70,11 +72,14 @@ class ImageOcrUnpacker(BaseUnpacker):
     def _get_rapid_ocr(self) -> Any:
         if self._rapid_ocr_checked:
             return self._rapid_ocr
-        self._rapid_ocr_checked = True
-        try:
-            from rapidocr_onnxruntime import RapidOCR  # type: ignore[import-not-found]
+        with self._ocr_lock:
+            if self._rapid_ocr_checked:
+                return self._rapid_ocr
+            try:
+                from rapidocr_onnxruntime import RapidOCR  # type: ignore[import-not-found]
 
-            self._rapid_ocr = RapidOCR()
-        except ImportError:
-            self._rapid_ocr = None
-        return self._rapid_ocr
+                self._rapid_ocr = RapidOCR()
+            except ImportError:
+                self._rapid_ocr = None
+            self._rapid_ocr_checked = True
+            return self._rapid_ocr

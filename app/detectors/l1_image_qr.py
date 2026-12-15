@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import threading
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -114,8 +115,9 @@ class ImageQrL1Detector(BaseDetector):
     ) -> None:
         self.blocked_domains = {d.strip().lower() for d in (blocked_domains or []) if d.strip()}
         self._custom_qr_fn = qr_fn
-        self._cv2_detector: Any = None
+        self._cv2_detector: tuple[Any, Any] = (None, None)
         self._cv2_checked = False
+        self._cv2_lock = threading.Lock()
 
     def reload(self, blocked_domains: list[str]) -> None:
         self.blocked_domains = {d.strip().lower() for d in blocked_domains if d.strip()}
@@ -192,11 +194,14 @@ class ImageQrL1Detector(BaseDetector):
     def _get_cv2_detector(self) -> tuple[Any, Any]:
         if self._cv2_checked:
             return self._cv2_detector
-        self._cv2_checked = True
-        try:
-            import cv2  # type: ignore[import-not-found]
+        with self._cv2_lock:
+            if self._cv2_checked:
+                return self._cv2_detector
+            try:
+                import cv2  # type: ignore[import-not-found]
 
-            self._cv2_detector = (cv2, cv2.QRCodeDetector())
-        except Exception:
-            self._cv2_detector = (None, None)
-        return self._cv2_detector
+                self._cv2_detector = (cv2, cv2.QRCodeDetector())
+            except Exception:
+                self._cv2_detector = (None, None)
+            self._cv2_checked = True
+            return self._cv2_detector

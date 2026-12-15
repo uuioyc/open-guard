@@ -88,11 +88,14 @@ class PdfUnpacker(BaseUnpacker):
         self, path: Path, out_dir: Path, asset: Asset
     ) -> list[tuple[int, str, Path | None]]:
         try:
-            import fitz  # type: ignore[import-not-found]
+            import pymupdf as fitz  # type: ignore[import-not-found]
         except ImportError:
-            asset.metadata["pdf_engine_available"] = False
-            asset.metadata["hint"] = "请安装 pymupdf (pip install -e '.[docs]') 以启用 PDF 按页拆包"
-            return []
+            try:
+                import fitz  # type: ignore[import-not-found]
+            except ImportError:
+                asset.metadata["pdf_engine_available"] = False
+                asset.metadata["hint"] = "请安装 pymupdf (pip install -e '.[docs]') 以启用 PDF 按页拆包"
+                return []
 
         results: list[tuple[int, str, Path | None]] = []
         doc: Any = fitz.open(str(path))

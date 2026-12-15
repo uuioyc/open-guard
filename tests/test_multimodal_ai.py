@@ -102,6 +102,22 @@ class TestMultimodalAI(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(parsed["is_violation"])
             self.assertEqual(parsed["score"], 0.91)
 
+            # 验证全模态 L2 也支持 AUDIO input_audio 编码（如百炼 qwen3.8-omni-flash）
+            wav_path = Path(tmp) / "voice.wav"
+            with wave.open(str(wav_path), "wb") as wf:
+                wf.setnchannels(1)
+                wf.setsampwidth(2)
+                wf.setframerate(16000)
+                wf.writeframes(struct.pack("<" + "h" * 1600, *([0] * 1600)))
+            audio_asset = Asset(modality=Modality.AUDIO, source_path="$.voice", file_path=str(wav_path))
+            self.assertTrue(detector.can_handle(audio_asset))
+            a_msgs = detector.build_messages(audio_asset)
+            self.assertEqual(a_msgs[1]["content"][0]["type"], "input_audio")
+            self.assertEqual(a_msgs[1]["content"][0]["input_audio"]["format"], "wav")
+            self.assertTrue(
+                a_msgs[1]["content"][0]["input_audio"]["data"].startswith("data:audio/wav;base64,")
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

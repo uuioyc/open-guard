@@ -6,7 +6,7 @@ import logging
 import signal
 from pathlib import Path
 
-from app.core.cleanup import cleanup_stale_work_dirs
+from app.core.cleanup import cleanup_stale_work_dirs, safe_remove_work_dir
 from app.core.config import AppSettings
 from app.core.pipeline import ModerationPipeline, create_pipeline_from_file
 from app.core.rules import RulesConfig
@@ -47,14 +47,14 @@ class AuditJobProcessor:
     async def handle(self, job: AuditJob) -> None:
         logger.info("开始消费任务 task_id=%s queue=%s scene=%s", job.task_id, job.queue, job.scene)
         await self.repo.mark_running(job.task_id)
+        task_work_dir = self.work_dir / job.task_id
         try:
             report = await self.pipeline.moderate(
                 payload=job.payload,
-                work_dir=self.work_dir / job.task_id,
+                work_dir=task_work_dir,
                 scene=job.scene,
                 force_deep=job.force_deep,
-                cleanup_work_dir=self.cleanup_work_dir,
-                cleanup_base_dir=self.work_dir,
+                cleanup_work_dir=False,
             )
             await self.repo.complete_task(
                 task_id=job.task_id,
@@ -76,6 +76,9 @@ class AuditJobProcessor:
             if job.callback_url:
                 await self.notifier.notify(job.callback_url, event)
 
+            if self.cleanup_work_dir:
+                await asyncio.to_thread(safe_remove_work_dir, task_work_dir, self.work_dir)
+
             logger.info(
                 "完成任务 task_id=%s action=%s score=%s stages=%s",
                 job.task_id,
@@ -86,6 +89,9 @@ class AuditJobProcessor:
         except Exception as exc:
             logger.exception("任务执行失败 task_id=%s: %s", job.task_id, exc)
             await self.repo.fail_task(job.task_id, str(exc))
+            # 仅在重试耗尽进入死信队列时清理临时文件，重试期间保留上传文件防丢输入
+            if self.cleanup_work_dir and job.attempt >= job.max_retries:
+                await asyncio.to_thread(safe_remove_work_dir, task_work_dir, self.work_dir)
             raise
 
 

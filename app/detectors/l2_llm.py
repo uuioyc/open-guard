@@ -34,6 +34,19 @@ def encode_image_for_vlm(file_path: str, max_side: int = 1024, quality: int = 80
     return f"data:image/jpeg;base64,{b64}"
 
 
+def encode_audio_for_vlm(file_path: str, max_bytes: int = 8 * 1024 * 1024) -> tuple[str, str]:
+    """为全模态大模型（如 qwen3.8-omni-flash）编码音频为 Data URI + 格式名。"""
+    p = Path(file_path)
+    raw = p.read_bytes()
+    if len(raw) > max_bytes:
+        raw = raw[:max_bytes]
+    ext = p.suffix.lower().lstrip(".")
+    fmt = ext if ext in {"wav", "mp3", "m4a", "flac", "ogg", "aac"} else "wav"
+    mime = "audio/mpeg" if fmt == "mp3" else f"audio/{fmt}"
+    b64 = base64.b64encode(raw).decode("ascii")
+    return f"data:{mime};base64,{b64}", fmt
+
+
 def parse_llm_json(raw_content: str) -> dict[str, Any]:
     """容错解析模型返回的 JSON（自动剥离代码块围栏及前后多余解释文字）。"""
     cleaned = JSON_FENCE_RE.sub("", raw_content.strip()).strip()
@@ -78,15 +91,15 @@ class OpenAICompatL2Detector(BaseDetector):
             return False
         if asset.modality == Modality.TEXT and bool(asset.normalized_text):
             return True
-        if asset.modality == Modality.IMAGE and bool(asset.file_path):
+        if asset.modality in {Modality.IMAGE, Modality.AUDIO} and bool(asset.file_path):
             return True
         return False
 
     def build_messages(self, asset: Asset) -> list[dict[str, Any]]:
-        """构造标准 OpenAI Vision / Chat 请求体（抽成独立方法方便单测与扩展）。"""
+        """构造标准 OpenAI Vision / Audio / Chat 请求体（抽成独立方法方便单测与扩展）。"""
         system_prompt = (
-            "你是内容安全审核专家。请判断用户提交的文本或图片是否存在违规风险"
-            "（涉黄、暴恐、诈骗、站外导流二维码/联系方式、违禁品等）。"
+            "你是内容安全审核专家。请判断用户提交的文本、图片或音频是否存在违规风险"
+            "（涉黄、暴恐、诈骗、刷单兼职、站外导流微信号/二维码/联系方式、违禁品等）。"
             '严格只返回一个 JSON 对象：{"is_violation": true/false, '
             '"category": "ads/fraud/porn/violence/safe", "score": 0.0到1.0, "reason": "简短中文原因"}'
         )
@@ -96,6 +109,12 @@ class OpenAICompatL2Detector(BaseDetector):
             user_content: Any = [
                 {"type": "text", "text": "请审核这张图片是否存在内容安全或导流违规风险，并按 JSON 返回。"},
                 {"type": "image_url", "image_url": {"url": data_uri}},
+            ]
+        elif asset.modality == Modality.AUDIO and asset.file_path:
+            audio_uri, audio_fmt = encode_audio_for_vlm(asset.file_path)
+            user_content = [
+                {"type": "input_audio", "input_audio": {"data": audio_uri, "format": audio_fmt}},
+                {"type": "text", "text": "请听取这段音频并判断其中说话内容是否存在诈骗、刷单、站外导流或违规风险，按 JSON 返回。"},
             ]
         else:
             user_content = asset.normalized_text or asset.text or ""
@@ -108,7 +127,9 @@ class OpenAICompatL2Detector(BaseDetector):
     async def detect(self, asset: Asset) -> list[RiskHit]:
         if not self.api_key:
             return []
-        if asset.modality == Modality.IMAGE and (not asset.file_path or not Path(asset.file_path).is_file()):
+        if asset.modality in {Modality.IMAGE, Modality.AUDIO} and (
+            not asset.file_path or not Path(asset.file_path).is_file()
+        ):
             return []
 
         result = await asyncio.to_thread(self._call_llm_sync, asset)

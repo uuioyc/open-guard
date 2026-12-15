@@ -21,7 +21,7 @@ RUN if [ -n "$APT_MIRROR" ]; then \
 WORKDIR /app
 
 # 2. 先单独安装第三方 Python 依赖（改业务代码时不会重新下载 fastapi/aiokafka/psycopg）
-# 可选传 ENABLE_OCR=true 安装 RapidOCR (ONNX) + OpenCV，为云端容器开启真实本地 OCR 与二维码解码
+# 可选传 ENABLE_OCR=true 安装 RapidOCR (ONNX) + OpenCV + PyMuPDF，开启真实本地 OCR、二维码与 PDF 解析
 ARG ENABLE_OCR="false"
 COPY pyproject.toml ./
 RUN mkdir -p app && touch app/__init__.py && \
@@ -31,6 +31,9 @@ RUN mkdir -p app && touch app/__init__.py && \
         pip install -i "$PIP_INDEX_URL" $PIP_EXTRA; \
     else \
         pip install $PIP_EXTRA; \
+    fi
+RUN if [ "$ENABLE_OCR" = "true" ]; then \
+        if [ -n "$PIP_INDEX_URL" ]; then pip install -i "$PIP_INDEX_URL" pymupdf; else pip install pymupdf; fi; \
     fi
 
 # 3. 最后拷贝业务代码与示例规则（以后改代码重新 build 只需 3~5 秒！）
