@@ -14,6 +14,7 @@ from app.storage.base import (
     BaseAuditRepository,
     RuleHistoryEntry,
     TaskStatus,
+    TenantRecord,
     utc_now_iso,
 )
 
@@ -74,6 +75,21 @@ class SQLiteAuditRepository(BaseAuditRepository):
                     version TEXT NOT NULL,
                     updated_by TEXT NOT NULL,
                     rules_json TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                )
+                """
+            )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS audit_tenants (
+                    tenant_id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    api_key TEXT NOT NULL UNIQUE,
+                    default_scene TEXT NOT NULL,
+                    webhook_url TEXT,
+                    rate_limit_rps REAL NOT NULL DEFAULT 0.0,
+                    rate_limit_burst INTEGER NOT NULL DEFAULT 20,
+                    enabled INTEGER NOT NULL DEFAULT 1,
                     created_at TEXT NOT NULL
                 )
                 """
@@ -408,3 +424,64 @@ class SQLiteAuditRepository(BaseAuditRepository):
                 "SELECT * FROM audit_rules ORDER BY id DESC LIMIT ?", (limit,)
             ).fetchall()
             return [dict(r) for r in rows]
+
+    async def create_tenant(self, tenant: TenantRecord) -> TenantRecord:
+        await asyncio.to_thread(self._create_tenant_sync, tenant)
+        return tenant
+
+    def _create_tenant_sync(self, tenant: TenantRecord) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO audit_tenants (
+                    tenant_id, name, api_key, default_scene, webhook_url,
+                    rate_limit_rps, rate_limit_burst, enabled, created_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    tenant.tenant_id,
+                    tenant.name,
+                    tenant.api_key,
+                    tenant.default_scene,
+                    tenant.webhook_url,
+                    tenant.rate_limit_rps,
+                    tenant.rate_limit_burst,
+                    1 if tenant.enabled else 0,
+                    tenant.created_at,
+                ),
+            )
+            conn.commit()
+
+    async def list_tenants(self) -> list[TenantRecord]:
+        rows = await asyncio.to_thread(self._list_tenants_sync)
+        return [
+            TenantRecord(
+                tenant_id=r["tenant_id"],
+                name=r["name"],
+                api_key=r["api_key"],
+                default_scene=r["default_scene"],
+                webhook_url=r.get("webhook_url"),
+                rate_limit_rps=float(r.get("rate_limit_rps") or 0.0),
+                rate_limit_burst=int(r.get("rate_limit_burst") or 20),
+                enabled=bool(r.get("enabled", 1)),
+                created_at=r["created_at"],
+            )
+            for r in rows
+        ]
+
+    def _list_tenants_sync(self) -> list[dict[str, Any]]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM audit_tenants ORDER BY created_at DESC"
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    async def delete_tenant(self, tenant_id: str) -> bool:
+        return await asyncio.to_thread(self._delete_tenant_sync, tenant_id)
+
+    def _delete_tenant_sync(self, tenant_id: str) -> bool:
+        with self._connect() as conn:
+            cur = conn.execute("DELETE FROM audit_tenants WHERE tenant_id = ?", (tenant_id,))
+            conn.commit()
+            return cur.rowcount > 0

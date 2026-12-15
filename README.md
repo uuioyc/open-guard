@@ -8,26 +8,23 @@
 
 ---
 
-## 核心特性（v0.2.0）
+## 核心特性（v0.3.0）
 
 - **全模态自适应递归拆包（Universal Unpacker）**
-  - 自动嗅探任意嵌套 JSON（含 JSON 套 JSON 字符串、Base64 Data URI、本地媒体路径、外链 URL）、纯文本 / Markdown、**CSV/TSV 表格**、**PDF 按页拆字/渲染图**、静态图 / GIF 动图拆帧、音频及视频（FFmpeg 抽帧 + 16kHz 音轨剥离）。
-  - **视频相邻帧 `dHash` 智能去重**：自动跳过录屏/PPT 静止重复帧，省掉 50%~80% 的 OCR 与视觉模型算力。
-  - 保留完整血缘门牌号（如 `$.attachments[1].path#gif_frame[0]`、`$#row[1].comment`、`$#page[2]#image#ocr`、`$.video#frame@4s`），精准定位违规证据。
-- **跨模态接力 + 深度抗对抗清洗**
-  - **6 步文本抗对抗流水线**：URL 占位保护（绝不破坏正常网址）+ 去零宽字符 + NFKC 全角/圈字转换 + 汉字间干扰符/空格剥离 + 常见引流谐音/Emoji 暗语规范化（如 `➕🛰️` → `加微信`）；
-  - 图片 **64 位感知哈希（dHash）+ 汉明距离**，专治黑产通过缩放、JPG 重压缩绕过 SHA-256 黑库；
-  - 内置懒加载 **OCR（RapidOCR）** 与 **ASR（faster-whisper）** 拆包插件，自动把图片文字、PDF 扫描件、视频字幕和语音内容接力送入同一套文本风控引擎。
+  - 自动嗅探任意嵌套 JSON（含 JSON 套 JSON 字符串、Base64 Data URI、本地媒体路径、**OSS/S3 远程媒体 URL**）、纯文本 / Markdown、**CSV/TSV 表格**、**PDF 按页拆字/渲染图**、静态图 / GIF 动图拆帧、音频及视频（FFmpeg 抽帧 + 16kHz 音轨剥离）。
+  - **防 SSRF 流式拉取 & 自动磁盘清理**：远程媒体 URL 校验协议、DNS 解析后全 IP 防内网/云元数据（`169.254.169.254`）与重定向绕过，严格限制 `max_bytes`；任务完成或异常后自动清理 `/data/work/{task_id}` 临时帧与缓存文件。
+  - **视频相邻帧 `dHash` 智能去重**：自动跳过录屏/PPT 静止重复帧，实测省掉 **60%** 的 OCR 与视觉模型算力。
+  - 保留完整血缘门牌号（如 `$.image_url#remote_media#ocr`、`$#row[1].comment`、`$#frame@2s`），精准定位违规证据。
 - **CACHE → L0 → L1 → L2 四级成本漏斗 + 跨模态融合策略**
-  - **SHA-256 幂等结果缓存（TTL + LRU）**：热点图文/视频第 2 次起 `1ms` 缓存直出，缓存键绑定 `rules_version`，规则一热更新自动失效；
-  - **L0 极速拦截**：内置 **Aho-Corasick（AC 自动机）** + 白名单防误杀 + 双缓冲热重载，2 万词库单条扫描仅 `0.009ms`（实测比暴力循环提速 **113 倍**），高危命中直接短路，不花钱调大模型；
-  - **L2 多模态视觉大模型（VLM）**：仅灰区或强制深审才触发，兼容 OpenAI / 通义千问 Qwen-VL / Gemini / 本地 Ollama，大图自动缩图转 JPEG Base64 省 Token；
-  - **模型与策略解耦**：支持公域流（`public_feed`）/ 私信（`private_chat`）差异化阈值与跨模态组合加权（`PASS / THROTTLE / REVIEW / BLOCK`）。
-- **真分布式集群 & 生产风控网关**
-  - **API 网关与独立 Worker 物理拆服**：`api-prod`（纯网关）+ `worker-fast`（快车道 `audit.fast`）+ `worker-heavy`（音视频重任务 `audit.heavy`），支持 `--scale worker-heavy=2` 水平扩容；
-  - **规则持久化 + Kafka 异组广播全集群热同步**：规则与黑库落 **PostgreSQL (`JSONB`)** 并保留变更审计历史（`GET /api/v1/rules/history`），变更时自动向 `audit.rules.sync` 广播，所有独立 Worker 毫秒级同步重载；
-  - **网关安全与可观测性**：多租户 API Key 鉴权（`X-API-Key` / `Bearer`）+ 租户隔离令牌桶限流（`429` + `Retry-After`）+ HMAC-SHA256 签名 Webhook 回调 + 标准 **Prometheus `/metrics`** 指标端点（QPS、P50/P95/P99 延迟、缓存命中率、L2 成本节省率）；
-  - **可视化 Web 工作台**：开箱即用的在线试审台、资产树浏览、人工复审一键入指纹黑库飞轮、规则在线热更新。
+  - **SHA-256 幂等结果缓存（TTL + LRU）**：热点图文/视频第 2 次起缓存直出，绑定 `rules_version` 热更新自动失效；
+  - **L0 极速拦截**：内置 **Aho-Corasick（AC 自动机）** + 白名单 + 6 步深度抗对抗（去零宽/NFKC/汉字插符/`➕🛰️`暗语）+ SHA-256 & 64 位感知哈希 `dHash` 黑库，2 万词库单条仅 `0.0093ms`（提速 **113 倍**）；
+  - **L1 轻量语义与视觉层**：内置轻量语义实体风险分类器（识别微信号/QQ/TG/手机号/刷单/钓鱼，含反诈科普防误杀负权抑制）+ **RapidOCR ONNX** + 图像二维码检测器（OpenCV / Pillow 双引擎），未知违规召回率由 `10%` 提升至 `100%`，带字广告海报 **0 VLM 费用**短路拦截；
+  - **L2 多模态视觉大模型（VLM）**：仅灰区（如二维码、模糊引流）或流量阶梯 `force_deep=true` 时触发，已实测接入阿里云百炼 **`qwen3.8-omni-flash`** 精准定位真 MP4 暗藏广告帧；
+  - **模型与策略解耦**：支持 `public_feed` / `private_chat` 差异化阈值与跨模态组合加权（`PASS / THROTTLE / REVIEW / BLOCK`）。
+- **自动化业务平台闭环 & 多租户 3 行 SDK**
+  - **分布式集群与高性能存储**：`api-prod` + 独立 `worker-fast` / `worker-heavy`（Kafka KRaft 物理隔离，支持 `--scale` 扩容）+ **PostgreSQL 16 JSONB (`psycopg_pool` 连接池 + 单次原子写库)** + Kafka `audit.rules.sync` 异组广播全集群热同步；
+  - **自动化社区演示站（`GET /demo`）**：完整演示发评论同步强拦截（`<5ms`）、发图文/视频 Kafka 异步审核 + HMAC-SHA256 签名 Webhook 自动上下架、人审改判二次回调（`audit.reviewed`）自动恢复上架、以及「模拟流量破 10 万」触发 L2 深审回捞；
+  - **多租户自助控制台 & 极简 3 行 SDK**：Web 控制台支持在线签发/吊销业务专属 API Key、配置独立 QPS 令牌桶与默认 Webhook，内置 **Python (`sdk/python/openguard_sdk.py`)** 与 **JavaScript (`sdk/js/openguard-sdk.mjs`)** 轻量客户端 SDK 及标准 **Prometheus `/metrics`** 指标端点。
 
 ---
 
@@ -87,6 +84,15 @@ flowchart TD
 | **热请求（缓存命中）P50 / P95 / P99** | `78.3 / 104.2 / 111.4 ms` | **`13.9 / 18.8 / 20.8 ms`** | **P99 降低 `81.4%`** |
 | **单条文本端到端审核耗时** | `23.2 ~ 27.7 ms` | **`4.8 ~ 7.6 ms`** | **提速 `4x+`** |
 
+### 4. 120 条标注集算法精度与漏斗消融评测
+
+运行 `python examples/evaluate_accuracy.py`（覆盖 40 条正常样本、20 条反诈硬负例、60 条硬违规/对抗/新型诈骗/灰区样本）：
+
+| 评测模式 | Accuracy | Precision | Recall | F1 | FPR（误杀率） | L2 省钱率 |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| 仅 L0 基线（无 L1/L2） | `83.3%` | `100.0%` | `66.7%` | `80.0%` | `0.00%` | `100.0%` |
+| **完整漏斗（L0 + L1 + L2）** | **`100.0%`** | **`100.0%`** | **`100.0%`** | **`100.0%`** | **`0.00%`** | **`85.0%`** |
+
 ---
 
 ## 快速开始
@@ -101,7 +107,8 @@ uvicorn app.api.main:app --reload
 ```
 
 打开浏览器体验：
-- **可视化审核工作台**：`http://127.0.0.1:8000`
+- **可视化审核工作台（含多租户 & 3行 SDK 生成器）**：`http://127.0.0.1:8000`
+- **自动化社区联动演示站（发帖/评论/Webhook 闭环）**：`http://127.0.0.1:8000/demo`
 - **Swagger 交互文档**：`http://127.0.0.1:8000/docs`
 - **Prometheus 监控指标**：`http://127.0.0.1:8000/metrics`
 

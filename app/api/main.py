@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import secrets
 import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -16,6 +17,10 @@ from app.api.schemas import (
     ReviewDecisionResponse,
     RulesReloadResponse,
     SyncModerateResponse,
+    TenantCreatedResponse,
+    TenantCreateRequest,
+    TenantPublicResponse,
+    mask_api_key,
 )
 from app.api.security import ApiKeyAuthGuard, TokenBucketRateLimiter
 from app.core.cleanup import cleanup_stale_work_dirs
@@ -31,8 +36,10 @@ from app.storage import (
     BaseAuditRepository,
     RuleHistoryEntry,
     TaskStatus,
+    TenantRecord,
     create_repository,
 )
+from app.storage.base import utc_now_iso
 from app.unpackers import create_default_engine
 from app.workers import AuditJobProcessor
 
@@ -83,12 +90,32 @@ def create_app(
         cleanup_work_dir=cfg.cleanup_work_dir,
     )
 
+    tenant_registry: dict[str, TenantRecord] = {}
+    auth_guard = ApiKeyAuthGuard(cfg.api_keys)
+    rate_limiter = TokenBucketRateLimiter(
+        rate_per_sec=cfg.rate_limit_rps, burst=cfg.rate_limit_burst
+    )
+
+    def _activate_tenant(tenant: TenantRecord) -> None:
+        tenant_registry[tenant.tenant_id] = tenant
+        if tenant.enabled:
+            auth_guard.register_key(tenant.api_key, tenant.tenant_id)
+            if tenant.rate_limit_rps > 0:
+                rate_limiter.set_override(
+                    f"tenant:{tenant.tenant_id}",
+                    tenant.rate_limit_rps,
+                    tenant.rate_limit_burst,
+                )
+
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         effective_work.mkdir(parents=True, exist_ok=True)
         if cfg.cleanup_work_dir:
             cleanup_stale_work_dirs(effective_work)
         await repo.init_db()
+        # 启动时恢复所有持久化的多租户密钥与独立限流配置
+        for t in await repo.list_tenants():
+            _activate_tenant(t)
         # 启动时优先从数据库恢复最新持久化的规则与黑库；首次启动则用本地规则文件初始化入库
         stored_rules = await repo.get_latest_rules()
         if stored_rules is not None:
@@ -115,12 +142,9 @@ def create_app(
     app.state.repo = repo
     app.state.broker = broker
 
-    auth_guard = ApiKeyAuthGuard(cfg.api_keys)
-    rate_limiter = TokenBucketRateLimiter(
-        rate_per_sec=cfg.rate_limit_rps, burst=cfg.rate_limit_burst
-    )
     app.state.auth_guard = auth_guard
     app.state.rate_limiter = rate_limiter
+    app.state.tenants = tenant_registry
 
     @app.middleware("http")
     async def security_and_rate_limit_middleware(request: Request, call_next):
@@ -147,10 +171,10 @@ def create_app(
                 content={"detail": "未授权：请提供有效的 X-API-Key 或 Bearer Token"},
             )
 
-        # 2. 按租户（未启用鉴权时按客户端 IP）执行令牌桶限流
+        # 2. 按租户（匿名访问时按客户端 IP）执行令牌桶限流
         bucket_key = (
             f"tenant:{tenant_id}"
-            if auth_guard.enabled
+            if tenant_id != "anonymous"
             else f"ip:{request.client.host if request.client else 'unknown'}"
         )
         allowed, remaining, retry_after = rate_limiter.allow(bucket_key)
@@ -167,6 +191,7 @@ def create_app(
             )
 
         request.state.tenant_id = tenant_id
+        request.state.tenant = tenant_registry.get(tenant_id)
         response = await call_next(request)
         response.headers["X-Tenant-Id"] = tenant_id
         if rate_limiter.enabled:
@@ -241,15 +266,19 @@ def create_app(
         status_code=202,
         tags=["Moderation"],
     )
-    async def moderate_async(req: AsyncModerateRequest) -> AsyncTaskSubmittedResponse:
+    async def moderate_async(
+        req: AsyncModerateRequest, request: Request
+    ) -> AsyncTaskSubmittedResponse:
         """异步审核入口：把任务投递进快/慢队列立刻返回 task_id，后续通过 GET /tasks/{task_id} 查结果。"""
         task_id = uuid.uuid4().hex[:16]
+        tenant: TenantRecord | None = getattr(request.state, "tenant", None)
+        effective_cb = req.callback_url or (tenant.webhook_url if tenant else None)
         await repo.create_task(
             task_id=task_id,
             queue=req.queue,
             scene=req.scene,
             status=TaskStatus.PENDING,
-            callback_url=req.callback_url,
+            callback_url=effective_cb,
         )
         await broker.publish(
             AuditJob(
@@ -258,7 +287,7 @@ def create_app(
                 payload=req.payload,
                 scene=req.scene,
                 force_deep=req.force_deep,
-                callback_url=req.callback_url,
+                callback_url=effective_cb,
             )
         )
         return AsyncTaskSubmittedResponse(
@@ -267,6 +296,7 @@ def create_app(
 
     @app.post("/api/v1/moderate/upload", tags=["Moderation"])
     async def moderate_upload(
+        request: Request,
         file: UploadFile = File(..., description="任意图片 / 音频 / 视频 / JSON / 文本文件"),
         scene: str = Form("public_feed"),
         async_mode: bool = Form(True, description="True 走异步重任务队列；False 同步等待结果"),
@@ -293,6 +323,8 @@ def create_app(
             if saved_path.suffix.lower() in {".mp4", ".mov", ".mkv", ".wav", ".mp3", ".gif"}
             else "audit.fast"
         )
+        tenant: TenantRecord | None = getattr(request.state, "tenant", None)
+        effective_cb = callback_url or (tenant.webhook_url if tenant else None)
 
         if async_mode:
             await repo.create_task(
@@ -300,7 +332,7 @@ def create_app(
                 queue=queue_name,
                 scene=scene,
                 status=TaskStatus.PENDING,
-                callback_url=callback_url,
+                callback_url=effective_cb,
             )
             await broker.publish(
                 AuditJob(
@@ -309,7 +341,7 @@ def create_app(
                     payload=str(saved_path),
                     scene=scene,
                     force_deep=force_deep,
-                    callback_url=callback_url,
+                    callback_url=effective_cb,
                 )
             )
             return AsyncTaskSubmittedResponse(
@@ -469,6 +501,70 @@ def create_app(
             added_keyword=added_kw,
             rules_version=pipeline.rules_version,
         )
+
+    @app.get("/api/v1/tenants", response_model=list[TenantPublicResponse], tags=["Tenants & SDK"])
+    async def list_tenants() -> list[TenantPublicResponse]:
+        """查看所有已接入的业务租户（密钥脱敏展示）。"""
+        rows = await repo.list_tenants()
+        return [
+            TenantPublicResponse(
+                tenant_id=t.tenant_id,
+                name=t.name,
+                api_key_masked=mask_api_key(t.api_key),
+                default_scene=t.default_scene,
+                webhook_url=t.webhook_url,
+                rate_limit_rps=t.rate_limit_rps,
+                rate_limit_burst=t.rate_limit_burst,
+                enabled=t.enabled,
+                created_at=t.created_at,
+            )
+            for t in rows
+        ]
+
+    @app.post(
+        "/api/v1/tenants",
+        response_model=TenantCreatedResponse,
+        status_code=201,
+        tags=["Tenants & SDK"],
+    )
+    async def create_tenant(req: TenantCreateRequest) -> TenantCreatedResponse:
+        """自助创建业务租户：签发独立 API Key、绑定默认回调与限流配额，免重启即时生效。"""
+        tenant = TenantRecord(
+            tenant_id=f"app_{uuid.uuid4().hex[:8]}",
+            name=req.name.strip(),
+            api_key=f"og_live_{secrets.token_hex(16)}",
+            default_scene=req.default_scene.strip() or "public_feed",
+            webhook_url=req.webhook_url.strip() if req.webhook_url and req.webhook_url.strip() else None,
+            rate_limit_rps=req.rate_limit_rps,
+            rate_limit_burst=req.rate_limit_burst,
+            enabled=True,
+            created_at=utc_now_iso(),
+        )
+        await repo.create_tenant(tenant)
+        _activate_tenant(tenant)
+        return TenantCreatedResponse(
+            tenant_id=tenant.tenant_id,
+            name=tenant.name,
+            api_key=tenant.api_key,
+            api_key_masked=mask_api_key(tenant.api_key),
+            default_scene=tenant.default_scene,
+            webhook_url=tenant.webhook_url,
+            rate_limit_rps=tenant.rate_limit_rps,
+            rate_limit_burst=tenant.rate_limit_burst,
+            enabled=tenant.enabled,
+            created_at=tenant.created_at,
+        )
+
+    @app.delete("/api/v1/tenants/{tenant_id}", tags=["Tenants & SDK"])
+    async def delete_tenant(tenant_id: str) -> dict[str, bool]:
+        """吊销并删除业务租户，其 API Key 与限流桶立刻失效。"""
+        deleted = await repo.delete_tenant(tenant_id)
+        if not deleted:
+            raise HTTPException(status_code=404, detail=f"租户不存在: {tenant_id}")
+        tenant_registry.pop(tenant_id, None)
+        auth_guard.revoke_tenant(tenant_id)
+        rate_limiter.remove_override(f"tenant:{tenant_id}")
+        return {"ok": True}
 
     demo_router, demo_store = create_demo_router(
         pipeline=pipeline,

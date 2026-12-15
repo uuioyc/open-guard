@@ -154,6 +154,7 @@
     <button class="tab-btn active" onclick="switchTab('playground', this)">🧪 全模态在线试审台</button>
     <button class="tab-btn" onclick="switchTab('review', this)">🛡️ 人工复审台 &amp; 数据飞轮</button>
     <button class="tab-btn" onclick="switchTab('rules', this)">⚡ 规则热更新中心</button>
+    <button class="tab-btn" onclick="switchTab('tenants', this)">🔑 多租户接入 &amp; 3行SDK</button>
   </nav>
 
   <main>
@@ -250,6 +251,68 @@
         <textarea id="rules-editor" style="min-height:420px;"></textarea>
       </div>
     </section>
+
+    <!-- TAB 4: 多租户接入 & 3行 SDK -->
+    <section id="tab-tenants" class="tab-pane">
+      <div class="grid-2">
+        <div class="card">
+          <h2>1. 自助创建业务接入方（独立 API Key + 回调 + 限流）</h2>
+          <div style="margin-bottom:10px;">
+            <label class="muted">业务名称（如：评论区风控 / 短视频投稿系统）</label>
+            <input type="text" id="t-name" placeholder="例如：短视频评论风控" style="margin-top:4px;" />
+          </div>
+          <div class="row">
+            <div>
+              <label class="muted">默认场景</label><br/>
+              <select id="t-scene" style="margin-top:4px;">
+                <option value="public_feed">public_feed (公域严格)</option>
+                <option value="private_chat">private_chat (私信宽松)</option>
+              </select>
+            </div>
+            <div style="flex:1;">
+              <label class="muted">专属 QPS 限流 (0=不限)</label>
+              <input type="text" id="t-rps" value="20" style="margin-top:4px;" />
+            </div>
+            <div style="flex:1;">
+              <label class="muted">突发令牌桶容量</label>
+              <input type="text" id="t-burst" value="40" style="margin-top:4px;" />
+            </div>
+          </div>
+          <div style="margin-bottom:12px;">
+            <label class="muted">默认 Webhook 回调 URL（可选，异步审完自动推送）</label>
+            <input type="text" id="t-webhook" placeholder="https://your-biz.com/hooks/openguard" style="margin-top:4px;" />
+          </div>
+          <button class="btn btn-primary" onclick="createTenant()">🔑 签发 API Key 并生成接入代码</button>
+
+          <hr style="border:none;border-top:1px solid var(--border);margin:18px 0;" />
+          <h2>已接入业务列表</h2>
+          <table>
+            <thead>
+              <tr><th>租户</th><th>脱敏 Key</th><th>限流</th><th>操作</th></tr>
+            </thead>
+            <tbody id="tenant-tbody">
+              <tr><td colspan="4" class="muted">加载中...</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="card">
+          <div class="row" style="justify-content:space-between;">
+            <h2 style="margin:0;">2. 极简 3 行接入代码（自动带入你的 Key）</h2>
+            <div class="row" style="margin:0;">
+              <button class="btn btn-sm btn-primary" onclick="renderSdk('python')">Python SDK</button>
+              <button class="btn btn-sm" onclick="renderSdk('js')">JS / Node SDK</button>
+              <button class="btn btn-sm" onclick="renderSdk('curl')">cURL</button>
+            </div>
+          </div>
+          <div id="new-key-banner" style="display:none;background:rgba(22,163,74,.15);border:1px solid rgba(22,163,74,.45);border-radius:8px;padding:10px 12px;margin:10px 0;font-size:12.5px;"></div>
+          <textarea id="sdk-code" style="min-height:290px;margin-top:8px;" readonly></textarea>
+          <div class="row" style="margin-top:8px;justify-content:flex-end;">
+            <button class="btn btn-sm" onclick="copySdkCode()">📋 复制代码</button>
+          </div>
+        </div>
+      </div>
+    </section>
   </main>
 
   <div id="toast" class="toast"></div>
@@ -290,6 +353,7 @@
       btn.classList.add("active");
       if (name === "review") loadTasks();
       if (name === "rules") loadRules();
+      if (name === "tenants") { loadTenants(); renderSdk(currentSdkLang); }
     }
 
     function fillSample(type) {
@@ -482,6 +546,82 @@
       if (!resp.ok) return showToast("热重载失败");
       showToast(`规则热重载成功！版本: ${data.rules_version}（词条 ${data.keyword_count} 条）`);
       refreshHealth();
+    }
+
+    let lastCreatedKey = "og_live_your_api_key_here";
+    let currentSdkLang = "python";
+
+    async function loadTenants() {
+      const resp = await fetch("/api/v1/tenants");
+      const list = await resp.json();
+      const tbody = document.getElementById("tenant-tbody");
+      if (!list.length) {
+        tbody.innerHTML = `<tr><td colspan="4" class="muted">暂无接入租户，点击上方按钮签发第一个 API Key</td></tr>`;
+        return;
+      }
+      tbody.innerHTML = list.map(t => `
+        <tr>
+          <td><strong>${esc(t.name)}</strong><div class="muted"><code>${esc(t.tenant_id)}</code> · ${esc(t.default_scene)}</div></td>
+          <td><code>${esc(t.api_key_masked)}</code></td>
+          <td class="muted">${t.rate_limit_rps > 0 ? `${t.rate_limit_rps} rps` : "不限"}</td>
+          <td><button class="btn btn-danger btn-sm" onclick="revokeTenant('${esc(t.tenant_id)}')">吊销</button></td>
+        </tr>
+      `).join("");
+    }
+
+    async function createTenant() {
+      const name = document.getElementById("t-name").value.trim();
+      if (!name) return showToast("请输入业务接入方名称");
+      const resp = await fetch("/api/v1/tenants", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name,
+          default_scene: document.getElementById("t-scene").value,
+          webhook_url: document.getElementById("t-webhook").value.trim() || null,
+          rate_limit_rps: parseFloat(document.getElementById("t-rps").value || "0") || 0,
+          rate_limit_burst: parseInt(document.getElementById("t-burst").value || "20", 10) || 20,
+        }),
+      });
+      const data = await resp.json();
+      if (!resp.ok) return showToast("创建失败: " + (data.detail || resp.status));
+      lastCreatedKey = data.api_key;
+      const banner = document.getElementById("new-key-banner");
+      banner.style.display = "block";
+      banner.innerHTML = `✅ 已为 <strong>${esc(data.name)}</strong> 签发专属密钥（请妥善保存，仅展示一次）：<br/><code style="color:#4ade80;font-size:13px;">${esc(data.api_key)}</code>`;
+      document.getElementById("t-name").value = "";
+      renderSdk(currentSdkLang);
+      loadTenants();
+      showToast(`租户 ${data.name} 已实时生效！`);
+    }
+
+    async function revokeTenant(tenantId) {
+      const resp = await fetch(`/api/v1/tenants/${encodeURIComponent(tenantId)}`, { method: "DELETE" });
+      if (!resp.ok) return showToast("吊销失败");
+      showToast(`租户 ${tenantId} 已吊销`);
+      loadTenants();
+    }
+
+    function renderSdk(lang) {
+      currentSdkLang = lang;
+      const origin = window.location.origin;
+      const key = lastCreatedKey;
+      let code = "";
+      if (lang === "python") {
+        code = `# 3 行接入 OpenGuard Python SDK (sdk/python/openguard_sdk.py)\nfrom openguard_sdk import OpenGuardClient\n\nog = OpenGuardClient("${origin}", api_key="${key}")\nres = og.moderate_sync("测试评论：周末去公园散步风景真美")\nprint(res["report"]["action"], res["report"]["stages_executed"])\n\n# 异步审核远程 OSS 视频 URL（审完自动 Webhook 回调）\njob = og.moderate_async({"video_url": "https://your-oss/video.mp4"}, queue="audit.heavy")`;
+      } else if (lang === "js") {
+        code = `// 3 行接入 OpenGuard JS / Node 18+ SDK (sdk/js/openguard-sdk.mjs)\nimport { OpenGuardClient } from "./sdk/js/openguard-sdk.mjs";\n\nconst og = new OpenGuardClient("${origin}", { apiKey: "${key}" });\nconst res = await og.moderateSync("测试评论：周末去公园散步风景真美");\nconsole.log(res.report.action, res.report.stages_executed);\n\n// 异步审核远程 OSS 视频 URL\nconst job = await og.moderateAsync({ video_url: "https://your-oss/video.mp4" }, { queue: "audit.heavy" });`;
+      } else {
+        code = `# cURL 一键调用（携带租户专属 X-API-Key）\ncurl -s -X POST "${origin}/api/v1/moderate/sync" \\\n  -H "Content-Type: application/json" \\\n  -H "X-API-Key: ${key}" \\\n  -d '{"payload": "测试评论：周末去公园散步风景真美", "scene": "public_feed"}'`;
+      }
+      document.getElementById("sdk-code").value = code;
+    }
+
+    function copySdkCode() {
+      const el = document.getElementById("sdk-code");
+      el.select();
+      navigator.clipboard?.writeText(el.value);
+      showToast("接入代码已复制到剪贴板");
     }
 
     fillSample("gray");

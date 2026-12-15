@@ -1,6 +1,12 @@
 from __future__ import annotations
 
-from app.storage.base import AuditTaskRecord, BaseAuditRepository, RuleHistoryEntry, TaskStatus
+from app.storage.base import (
+    AuditTaskRecord,
+    BaseAuditRepository,
+    RuleHistoryEntry,
+    TaskStatus,
+    TenantRecord,
+)
 from app.storage.postgres_repository import PostgresAuditRepository
 from app.storage.repository import SQLiteAuditRepository
 
@@ -21,5 +27,6 @@ __all__ = [
     "RuleHistoryEntry",
     "SQLiteAuditRepository",
     "TaskStatus",
+    "TenantRecord",
     "create_repository",
 ]

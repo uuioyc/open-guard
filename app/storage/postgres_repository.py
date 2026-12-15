@@ -13,6 +13,7 @@ from app.storage.base import (
     BaseAuditRepository,
     RuleHistoryEntry,
     TaskStatus,
+    TenantRecord,
     utc_now_iso,
 )
 
@@ -120,6 +121,18 @@ class PostgresAuditRepository(BaseAuditRepository):
                         version TEXT NOT NULL,
                         updated_by TEXT NOT NULL,
                         rules_json JSONB NOT NULL,
+                        created_at TEXT NOT NULL
+                    );
+
+                    CREATE TABLE IF NOT EXISTS audit_tenants (
+                        tenant_id TEXT PRIMARY KEY,
+                        name TEXT NOT NULL,
+                        api_key TEXT NOT NULL UNIQUE,
+                        default_scene TEXT NOT NULL,
+                        webhook_url TEXT,
+                        rate_limit_rps DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+                        rate_limit_burst INTEGER NOT NULL DEFAULT 20,
+                        enabled BOOLEAN NOT NULL DEFAULT TRUE,
                         created_at TEXT NOT NULL
                     );
                     """
@@ -477,3 +490,66 @@ class PostgresAuditRepository(BaseAuditRepository):
             with conn.cursor() as cur:
                 cur.execute("SELECT * FROM audit_rules ORDER BY id DESC LIMIT %s", (limit,))
                 return [dict(r) for r in cur.fetchall()]
+
+    async def create_tenant(self, tenant: TenantRecord) -> TenantRecord:
+        await asyncio.to_thread(self._create_tenant_sync, tenant)
+        return tenant
+
+    def _create_tenant_sync(self, tenant: TenantRecord) -> None:
+        with self._connect() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    INSERT INTO audit_tenants (
+                        tenant_id, name, api_key, default_scene, webhook_url,
+                        rate_limit_rps, rate_limit_burst, enabled, created_at
+                    )
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    """,
+                    (
+                        tenant.tenant_id,
+                        tenant.name,
+                        tenant.api_key,
+                        tenant.default_scene,
+                        tenant.webhook_url,
+                        tenant.rate_limit_rps,
+                        tenant.rate_limit_burst,
+                        tenant.enabled,
+                        tenant.created_at,
+                    ),
+                )
+            conn.commit()
+
+    async def list_tenants(self) -> list[TenantRecord]:
+        rows = await asyncio.to_thread(self._list_tenants_sync)
+        return [
+            TenantRecord(
+                tenant_id=r["tenant_id"],
+                name=r["name"],
+                api_key=r["api_key"],
+                default_scene=r["default_scene"],
+                webhook_url=r.get("webhook_url"),
+                rate_limit_rps=float(r.get("rate_limit_rps") or 0.0),
+                rate_limit_burst=int(r.get("rate_limit_burst") or 20),
+                enabled=bool(r.get("enabled", True)),
+                created_at=r["created_at"],
+            )
+            for r in rows
+        ]
+
+    def _list_tenants_sync(self) -> list[dict[str, Any]]:
+        with self._connect() as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT * FROM audit_tenants ORDER BY created_at DESC")
+                return [dict(r) for r in cur.fetchall()]
+
+    async def delete_tenant(self, tenant_id: str) -> bool:
+        return await asyncio.to_thread(self._delete_tenant_sync, tenant_id)
+
+    def _delete_tenant_sync(self, tenant_id: str) -> bool:
+        with self._connect() as conn:
+            with conn.cursor() as cur:
+                cur.execute("DELETE FROM audit_tenants WHERE tenant_id = %s", (tenant_id,))
+                deleted = cur.rowcount > 0
+            conn.commit()
+            return deleted

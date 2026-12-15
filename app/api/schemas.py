@@ -80,3 +80,35 @@ class ReviewDecisionResponse(BaseModel):
     added_dhashes: int = 0
     added_keyword: str | None = None
     rules_version: str
+
+
+def mask_api_key(secret: str) -> str:
+    if len(secret) <= 12:
+        return secret[:3] + "***"
+    return f"{secret[:10]}...{secret[-4:]}"
+
+
+class TenantCreateRequest(BaseModel):
+    name: str = Field(..., min_length=1, max_length=60, description="业务接入方名称，如 评论风控服务")
+    default_scene: str = Field(default="public_feed", description="默认审核场景：public_feed / private_chat")
+    webhook_url: str | None = Field(default=None, description="可选：该业务默认异步审核 Webhook 回调地址")
+    rate_limit_rps: float = Field(default=0.0, ge=0.0, description="专属每秒限流 QPS（0 表示不限）")
+    rate_limit_burst: int = Field(default=20, ge=1, le=5000, description="突发令牌桶容量")
+
+
+class TenantPublicResponse(BaseModel):
+    tenant_id: str
+    name: str
+    api_key_masked: str
+    default_scene: str
+    webhook_url: str | None = None
+    rate_limit_rps: float = 0.0
+    rate_limit_burst: int = 20
+    enabled: bool = True
+    created_at: str
+
+
+class TenantCreatedResponse(TenantPublicResponse):
+    """创建成功时一次性返回明文 API Key（用于生成 SDK 接入代码）。"""
+
+    api_key: str

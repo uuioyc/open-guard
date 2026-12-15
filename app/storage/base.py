@@ -46,6 +46,20 @@ class RuleHistoryEntry(BaseModel):
     created_at: str
 
 
+class TenantRecord(BaseModel):
+    """多租户自助接入配置（每个业务系统独立 API Key、默认场景、默认回调 URL 与独立限流配额）。"""
+
+    tenant_id: str
+    name: str
+    api_key: str
+    default_scene: str = "public_feed"
+    webhook_url: str | None = None
+    rate_limit_rps: float = 0.0
+    rate_limit_burst: int = 20
+    enabled: bool = True
+    created_at: str
+
+
 def utc_now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -131,3 +145,12 @@ class BaseAuditRepository(ABC):
 
     @abstractmethod
     async def list_rule_history(self, limit: int = 20) -> list[RuleHistoryEntry]: ...
+
+    async def create_tenant(self, tenant: TenantRecord) -> TenantRecord:
+        raise NotImplementedError
+
+    async def list_tenants(self) -> list[TenantRecord]:
+        return []
+
+    async def delete_tenant(self, tenant_id: str) -> bool:
+        return False
