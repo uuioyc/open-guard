@@ -53,6 +53,10 @@ class AppSettings(BaseModel):
     api_keys: dict[str, str] = Field(default_factory=dict)
     rate_limit_rps: float = 0.0
     rate_limit_burst: int = 20
+    enable_remote_fetch: bool = True
+    remote_max_mb: int = 50
+    remote_allow_private: bool = False
+    cleanup_work_dir: bool = True
 
     @classmethod
     def from_env(cls) -> AppSettings:
@@ -85,4 +89,17 @@ class AppSettings(BaseModel):
             api_keys=parse_api_keys(os.getenv("OPENGUARD_API_KEYS")),
             rate_limit_rps=float(os.getenv("OPENGUARD_RATE_LIMIT_RPS", "0") or 0),
             rate_limit_burst=int(os.getenv("OPENGUARD_RATE_LIMIT_BURST", "20") or 20),
+            enable_remote_fetch=os.getenv("OPENGUARD_ENABLE_REMOTE_FETCH", "true")
+            .strip()
+            .lower()
+            in {"1", "true", "yes"},
+            remote_max_mb=max(1, int(os.getenv("OPENGUARD_REMOTE_MAX_MB", "50") or 50)),
+            remote_allow_private=os.getenv("OPENGUARD_REMOTE_ALLOW_PRIVATE", "false")
+            .strip()
+            .lower()
+            in {"1", "true", "yes"},
+            cleanup_work_dir=os.getenv("OPENGUARD_CLEANUP_WORK_DIR", "true")
+            .strip()
+            .lower()
+            in {"1", "true", "yes"},
         )

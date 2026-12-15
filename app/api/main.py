@@ -18,6 +18,7 @@ from app.api.schemas import (
     SyncModerateResponse,
 )
 from app.api.security import ApiKeyAuthGuard, TokenBucketRateLimiter
+from app.core.cleanup import cleanup_stale_work_dirs
 from app.core.config import AppSettings
 from app.core.models import Action, Modality
 from app.core.pipeline import ModerationPipeline, create_pipeline_from_file
@@ -32,6 +33,7 @@ from app.storage import (
     TaskStatus,
     create_repository,
 )
+from app.unpackers import create_default_engine
 from app.workers import AuditJobProcessor
 
 UPLOAD_CHUNK_BYTES = 1024 * 1024  # 每次流式读取 1MB，防止大视频撑爆内存
@@ -61,8 +63,15 @@ def create_app(
         backend=cfg.broker_backend,
         kafka_bootstrap_servers=cfg.kafka_bootstrap_servers,
     )
+    unpacker_engine = create_default_engine(
+        enable_remote_fetch=cfg.enable_remote_fetch,
+        remote_max_bytes=cfg.remote_max_mb * 1024 * 1024,
+        remote_allow_private=cfg.remote_allow_private,
+    )
     pipeline: ModerationPipeline = create_pipeline_from_file(
-        rules_path=effective_rules, use_mock_l2=effective_mock_l2
+        rules_path=effective_rules,
+        use_mock_l2=effective_mock_l2,
+        unpacker_engine=unpacker_engine,
     )
     notifier = webhook_notifier or WebhookNotifier(secret=cfg.webhook_secret)
     processor = AuditJobProcessor(
@@ -71,11 +80,14 @@ def create_app(
         broker=broker,
         work_dir=effective_work,
         notifier=notifier,
+        cleanup_work_dir=cfg.cleanup_work_dir,
     )
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         effective_work.mkdir(parents=True, exist_ok=True)
+        if cfg.cleanup_work_dir:
+            cleanup_stale_work_dirs(effective_work)
         await repo.init_db()
         # 启动时优先从数据库恢复最新持久化的规则与黑库；首次启动则用本地规则文件初始化入库
         stored_rules = await repo.get_latest_rules()
@@ -201,6 +213,8 @@ def create_app(
                 work_dir=effective_work / task_id,
                 scene=req.scene,
                 force_deep=req.force_deep,
+                cleanup_work_dir=cfg.cleanup_work_dir,
+                cleanup_base_dir=effective_work,
             )
             await repo.save_completed_task(
                 task_id=task_id,
@@ -308,6 +322,8 @@ def create_app(
                 work_dir=effective_work / task_id,
                 scene=scene,
                 force_deep=force_deep,
+                cleanup_work_dir=cfg.cleanup_work_dir,
+                cleanup_base_dir=effective_work,
             )
             await repo.save_completed_task(
                 task_id=task_id,

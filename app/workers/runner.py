@@ -6,12 +6,14 @@ import logging
 import signal
 from pathlib import Path
 
+from app.core.cleanup import cleanup_stale_work_dirs
 from app.core.config import AppSettings
 from app.core.pipeline import ModerationPipeline, create_pipeline_from_file
 from app.core.rules import RulesConfig
 from app.core.webhook import WebhookNotifier
 from app.mq import AuditJob, BaseTaskBroker, QueueName, create_broker
 from app.storage import BaseAuditRepository, create_repository
+from app.unpackers import create_default_engine
 
 logging.basicConfig(
     level=logging.INFO,
@@ -33,12 +35,14 @@ class AuditJobProcessor:
         broker: BaseTaskBroker,
         work_dir: Path,
         notifier: WebhookNotifier,
+        cleanup_work_dir: bool = True,
     ) -> None:
         self.pipeline = pipeline
         self.repo = repo
         self.broker = broker
         self.work_dir = work_dir
         self.notifier = notifier
+        self.cleanup_work_dir = cleanup_work_dir
 
     async def handle(self, job: AuditJob) -> None:
         logger.info("开始消费任务 task_id=%s queue=%s scene=%s", job.task_id, job.queue, job.scene)
@@ -49,6 +53,8 @@ class AuditJobProcessor:
                 work_dir=self.work_dir / job.task_id,
                 scene=job.scene,
                 force_deep=job.force_deep,
+                cleanup_work_dir=self.cleanup_work_dir,
+                cleanup_base_dir=self.work_dir,
             )
             await self.repo.complete_task(
                 task_id=job.task_id,
@@ -98,13 +104,24 @@ async def run_standalone_worker(
     """独立分布式 Worker 进程主循环（可单独横向扩容 worker-fast / worker-heavy 容器）。"""
     cfg = settings or AppSettings.from_env()
     cfg.work_dir.mkdir(parents=True, exist_ok=True)
+    if cfg.cleanup_work_dir:
+        cleanup_stale_work_dirs(cfg.work_dir)
 
     repo = create_repository(cfg.database_url)
     broker = create_broker(
         backend=cfg.broker_backend,
         kafka_bootstrap_servers=cfg.kafka_bootstrap_servers,
     )
-    pipeline = create_pipeline_from_file(cfg.rules_path, use_mock_l2=cfg.use_mock_l2)
+    unpacker_engine = create_default_engine(
+        enable_remote_fetch=cfg.enable_remote_fetch,
+        remote_max_bytes=cfg.remote_max_mb * 1024 * 1024,
+        remote_allow_private=cfg.remote_allow_private,
+    )
+    pipeline = create_pipeline_from_file(
+        cfg.rules_path,
+        use_mock_l2=cfg.use_mock_l2,
+        unpacker_engine=unpacker_engine,
+    )
     notifier = WebhookNotifier(secret=cfg.webhook_secret)
     processor = AuditJobProcessor(
         pipeline=pipeline,
@@ -112,6 +129,7 @@ async def run_standalone_worker(
         broker=broker,
         work_dir=cfg.work_dir,
         notifier=notifier,
+        cleanup_work_dir=cfg.cleanup_work_dir,
     )
 
     await repo.init_db()

@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from app.core.cache import ModerationResultCache, compute_payload_fingerprint
+from app.core.cleanup import safe_remove_work_dir
 from app.core.metrics import ModerationMetrics
 from app.core.models import Asset, ModerationReport, RiskHit
 from app.core.rules import RulesConfig, load_rules_file
@@ -84,71 +85,77 @@ class ModerationPipeline:
         work_dir: Path,
         scene: str = "public_feed",
         force_deep: bool = False,
+        cleanup_work_dir: bool = False,
+        cleanup_base_dir: Path | None = None,
     ) -> ModerationReport:
         t0 = time.perf_counter()
 
-        # 0. 先查 SHA-256 幂等结果缓存（热点重复投稿 1ms 直出，省掉全部拆包与模型算力！）
-        cache_key: str | None = None
-        if self.result_cache is not None:
-            fp = await asyncio.to_thread(compute_payload_fingerprint, payload)
-            if fp is not None:
-                cache_key = self.result_cache.make_key(
-                    self.rules_version, scene, force_deep, fp
-                )
-                cached = self.result_cache.get(cache_key)
-                if cached is not None:
-                    self.metrics.record_moderation(cached, (time.perf_counter() - t0) * 1000)
-                    return cached
+        try:
+            # 0. 先查 SHA-256 幂等结果缓存（热点重复投稿 1ms 直出，省掉全部拆包与模型算力！）
+            cache_key: str | None = None
+            if self.result_cache is not None:
+                fp = await asyncio.to_thread(compute_payload_fingerprint, payload)
+                if fp is not None:
+                    cache_key = self.result_cache.make_key(
+                        self.rules_version, scene, force_deep, fp
+                    )
+                    cached = self.result_cache.get(cache_key)
+                    if cached is not None:
+                        self.metrics.record_moderation(cached, (time.perf_counter() - t0) * 1000)
+                        return cached
 
-        # 1. 全模态递归拆包成资产树
-        ctx = UnpackContext(work_dir=work_dir)
-        asset_tree = await self.unpacker_engine.ingest(payload, ctx)
+            # 1. 全模态递归拆包成资产树
+            ctx = UnpackContext(work_dir=work_dir)
+            asset_tree = await self.unpacker_engine.ingest(payload, ctx)
 
-        # 2. 拍平整棵树供各层检测器并发扫描
-        all_assets = asset_tree.flatten()
+            # 2. 拍平整棵树供各层检测器并发扫描
+            all_assets = asset_tree.flatten()
 
-        hits: list[RiskHit] = []
-        stages_executed: list[str] = []
+            hits: list[RiskHit] = []
+            stages_executed: list[str] = []
 
-        # 3. 漏斗第一关：L0 极速拦截层
-        l0_detectors = [d for d in self.detectors if d.tier == "L0"]
-        if l0_detectors:
-            stages_executed.append("L0")
-            hits.extend(await self._run_tier_concurrently(all_assets, l0_detectors))
+            # 3. 漏斗第一关：L0 极速拦截层
+            l0_detectors = [d for d in self.detectors if d.tier == "L0"]
+            if l0_detectors:
+                stages_executed.append("L0")
+                hits.extend(await self._run_tier_concurrently(all_assets, l0_detectors))
 
-        max_score = max((h.score for h in hits), default=0.0)
+            max_score = max((h.score for h in hits), default=0.0)
 
-        # 4. L0 没触发短路时，继续走 L1（如果有注册）
-        if max_score < self.short_circuit_score:
-            l1_detectors = [d for d in self.detectors if d.tier == "L1"]
-            if l1_detectors:
-                stages_executed.append("L1")
-                hits.extend(await self._run_tier_concurrently(all_assets, l1_detectors))
-                max_score = max((h.score for h in hits), default=0.0)
+            # 4. L0 没触发短路时，继续走 L1（如果有注册）
+            if max_score < self.short_circuit_score:
+                l1_detectors = [d for d in self.detectors if d.tier == "L1"]
+                if l1_detectors:
+                    stages_executed.append("L1")
+                    hits.extend(await self._run_tier_concurrently(all_assets, l1_detectors))
+                    max_score = max((h.score for h in hits), default=0.0)
 
-        # 5. 只有落在灰区，或者业务强制深审（如流量阶梯回捞）时，才触发 L2 大模型
-        in_gray_zone = self.gray_low_score <= max_score < self.short_circuit_score
-        l2_detectors = [d for d in self.detectors if d.tier == "L2"]
-        if l2_detectors and (in_gray_zone or force_deep) and max_score < self.short_circuit_score:
-            stages_executed.append("L2")
-            hits.extend(await self._run_tier_concurrently(all_assets, l2_detectors))
+            # 5. 只有落在灰区，或者业务强制深审（如流量阶梯回捞）时，才触发 L2 大模型
+            in_gray_zone = self.gray_low_score <= max_score < self.short_circuit_score
+            l2_detectors = [d for d in self.detectors if d.tier == "L2"]
+            if l2_detectors and (in_gray_zone or force_deep) and max_score < self.short_circuit_score:
+                stages_executed.append("L2")
+                hits.extend(await self._run_tier_concurrently(all_assets, l2_detectors))
 
-        # 6. 跨模态融合策略决策
-        action, final_score, summary = self.policy.evaluate(asset_tree, hits, scene=scene)
+            # 6. 跨模态融合策略决策
+            action, final_score, summary = self.policy.evaluate(asset_tree, hits, scene=scene)
 
-        report = ModerationReport(
-            action=action,
-            risk_score=final_score,
-            scene=scene,
-            summary=summary,
-            stages_executed=stages_executed,
-            hits=hits,
-            asset_tree=asset_tree,
-        )
-        if self.result_cache is not None and cache_key is not None:
-            self.result_cache.put(cache_key, report)
-        self.metrics.record_moderation(report, (time.perf_counter() - t0) * 1000)
-        return report
+            report = ModerationReport(
+                action=action,
+                risk_score=final_score,
+                scene=scene,
+                summary=summary,
+                stages_executed=stages_executed,
+                hits=hits,
+                asset_tree=asset_tree,
+            )
+            if self.result_cache is not None and cache_key is not None:
+                self.result_cache.put(cache_key, report)
+            self.metrics.record_moderation(report, (time.perf_counter() - t0) * 1000)
+            return report
+        finally:
+            if cleanup_work_dir:
+                await asyncio.to_thread(safe_remove_work_dir, work_dir, cleanup_base_dir)
 
     @staticmethod
     async def _run_tier_concurrently(
@@ -209,10 +216,12 @@ def create_pipeline_from_file(
     rules_path: Path | str,
     use_mock_l2: bool = True,
     enable_l1: bool = True,
+    unpacker_engine: UnpackerEngine | None = None,
 ) -> ModerationPipeline:
     """快捷入口：直接读取外部 JSON/YAML 规则文件并组装流水线。"""
     return create_pipeline_from_rules(
         load_rules_file(rules_path),
         use_mock_l2=use_mock_l2,
         enable_l1=enable_l1,
+        unpacker_engine=unpacker_engine,
     )
