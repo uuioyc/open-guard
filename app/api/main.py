@@ -132,8 +132,8 @@ def create_app(
 
     app = FastAPI(
         title="OpenGuard 内容安全审核平台",
-        description="开源全模态内容安全引擎（递归拆包 + L0/L1/L2 分级漏斗 + Kafka 分布式集群 + Prometheus 监控）",
-        version="0.2.0",
+        description="开源全模态内容安全引擎（递归拆包 + CACHE/L0/L1/L2/L3 五层漏斗 + Kafka 分布式集群 + 多租户 3 行 SDK）",
+        version="0.3.0",
         lifespan=lifespan,
     )
 

@@ -32,26 +32,38 @@
 
 ```mermaid
 flowchart TD
-    A["任意输入: 文本 / 嵌套JSON / CSV / PDF / 图片 / 动图 / 音频 / 视频"] --> GW["FastAPI 网关 (API Key鉴权 + 令牌桶限流 + Web台)"]
+    A["任意输入: 文本 / 嵌套JSON / OSS远程URL / CSV / PDF / 图片 / 动图 / 音频 / 视频"] --> GW["FastAPI 网关 (多租户 API Key + 令牌桶限流 + Web台 /demo)"]
     GW -->|同步快审| CACHE["SHA-256 幂等缓存 (TTL+LRU · 绑定规则版本)"]
     GW -->|异步投递| K1["Kafka KRaft: audit.fast / audit.heavy / audit.dlq"]
     K1 --> WF["独立 Worker-Fast (可水平扩容)"]
     K1 --> WHV["独立 Worker-Heavy (音视频物理隔离)"]
     WF & WHV --> CACHE
 
-    CACHE -->|未命中| U["全模态递归拆包引擎<br/>JSON / 6步抗对抗 / CSV / PDF / FFmpeg去重抽帧 / OCR / ASR / dHash"]
+    CACHE -->|未命中| U["全模态递归拆包引擎<br/>JSON / 6步抗对抗 / 防SSRF远程流式拉取 / CSV / PDF / FFmpeg去重抽帧 / RapidOCR / ASR / dHash"]
     U --> D["标准审核资产树 (Audit Asset Tree)"]
-    D --> L0["L0 极速拦截层 (<1ms)<br/>AC自动机词库 / 白名单 / SHA256+dHash黑库 / 域名黑名单"]
-    L0 -->|明确高危短路 / 安全放行| P["跨模态融合策略引擎 (Policy)"]
-    L0 -->|灰区升级 / 流量阶梯深审| L2["L2 多模态大模型 (OpenAI Vision 兼容 VLM)"]
+    D --> L0["L0 极速拦截层 (<1ms · ¥0)<br/>AC自动机词库 / 白名单 / SHA256+dHash黑库 / 域名黑名单"]
+    L0 -->|高危短路 >=0.90| P["跨模态融合策略引擎 (Policy)"]
+    L0 -->|未短路 <0.90| L1["L1 轻量语义与视觉层 (~0.5ms~1.6s · ¥0)<br/>多特征语义实体分类器 / 反诈防误杀 / 图像二维码检测 (OpenCV+Pillow) / RapidOCR 联动"]
+    L1 -->|实锤短路 >=0.90 或安全 <0.40| P
+    L1 -->|灰区 0.40~0.90 或流量阶梯 force_deep| L2["L2 多模态大模型 (OpenAI Vision 兼容 VLM · 如 qwen3.8-omni-flash)"]
     L2 --> P
 
-    P --> DB["PostgreSQL (JSONB 报告 & 规则审计表) / SQLite"]
-    P --> EV["Kafka audit.events 广播 & HMAC-SHA256 Webhook 回调"]
+    P --> DB["PostgreSQL 16 (JSONB · psycopg_pool 连接池 + 租户/规则审计表) / SQLite"]
+    P --> EV["Kafka audit.events 广播 & HMAC-SHA256 Webhook 自动上下架回调"]
     P --> PROM["Prometheus /metrics (P99延迟 / 缓存命中率 / L2省钱率)"]
     P --> UI["L3 人工复审台 (Web UI)"]
-    UI -->|落库 + Kafka audit.rules.sync 异组广播全集群热同步| L0
+    UI -->|指纹/新词入库 + Kafka audit.rules.sync 全集群热同步 + audit.reviewed 二次回调| L0
 ```
+
+### 多级成本漏斗触发机制（CACHE → L0 → L1 → L2 → L3）
+
+| 层级 | 触发条件 | 核心能力 | 典型耗时 & 成本 |
+| :--- | :--- | :--- | :---: |
+| **CACHE** | 所有请求最先命中校验 | SHA-256 幂等缓存（绑定 `rules_version`） | `< 1 ms` / `¥0` |
+| **L0 规则/指纹** | 缓存未命中必跑 | AC 自动机词库 + 白名单 + 6 步抗对抗 + SHA-256 / `dHash` 黑库 + 域名黑名单；`≥ 0.90` 直接短路 | `< 1 ms` / `¥0` |
+| **L1 轻量模型** | L0 未高危短路 (`< 0.90`) 时执行 | 语义实体风险分类器（微信号/QQ/TG/手机号/刷单/钓鱼 + 反诈负权抑噪）+ 图像二维码检测 + RapidOCR ONNX 联动；`≥ 0.90` 短路拦截，`< 0.40` 安全放行 | `0.5 ms`（文本）<br>`1.65 s`（OCR 图） / `¥0` |
+| **L2 多模态 VLM** | 仅当落入灰区 `0.40~0.90`（如普通二维码、模糊引流）或业务开启 `force_deep=true`（流量阶梯回捞） | 视觉+文本多模态大模型深度语义研判（如百炼 `qwen3.8-omni-flash`） | `2.5~12.8 s` / 按 Token 计费 |
+| **L3 人工复审** | 策略判定 `REVIEW` 或抽检复核 | Web 人审台裁决 + **一键回流 SHA-256/dHash/词条至 L0 黑库** + 补发 `audit.reviewed` 二次回调 | 人审飞轮持续降本 |
 
 ---
 
@@ -88,10 +100,16 @@ flowchart TD
 
 运行 `python examples/evaluate_accuracy.py`（覆盖 40 条正常样本、20 条反诈硬负例、60 条硬违规/对抗/新型诈骗/灰区样本）：
 
-| 评测模式 | Accuracy | Precision | Recall | F1 | FPR（误杀率） | L2 省钱率 |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| 仅 L0 基线（无 L1/L2） | `83.3%` | `100.0%` | `66.7%` | `80.0%` | `0.00%` | `100.0%` |
-| **完整漏斗（L0 + L1 + L2）** | **`100.0%`** | **`100.0%`** | **`100.0%`** | **`100.0%`** | **`0.00%`** | **`85.0%`** |
+| 评测模式 | Accuracy | Precision | Recall | F1 | FPR（误杀率） | L2 省钱率 | 均耗 |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| 1. 仅 L0 基线（无 L1/L2） | `83.3%` | `100.0%` | `66.7%` | `80.0%` | `0.00%` | `100.0%` | `0.53 ms` |
+| 2. **L0 + L1 轻量漏斗** | **`100.0%`** | **`100.0%`** | **`100.0%`** | **`100.0%`** | **`0.00%`** | **`100.0%`** | **`0.51 ms`** |
+| 3. **完整漏斗（L0 + L1 + L2）** | **`100.0%`** | **`100.0%`** | **`100.0%`** | **`100.0%`** | **`0.00%`** | **`85.0%`** | **`0.53 ms`** |
+
+- **L1 视觉与跨模态实战效果（云端实测 `force_deep=false`）**：
+  - **带字导流广告海报**：RapidOCR ONNX 提取 `$#ocr` → L1 语义实体模型 `0.9989` 短路拦截，耗时从直调 L2 VLM 的 **`12.86 s`** 降至 **`1.65 s`（快 7.8 倍，VLM 费用 ¥0）**；
+  - **纯二维码图片**：L1 二维码检测器自动识别并打灰区 `0.62` → 自动升级真实 **`qwen3.8-omni-flash`** 复判拦截（无需手动 `force_deep`）；
+  - **6 秒插帧暗藏导流 MP4**：FFmpeg 抽帧去重 + `worker-heavy` 并发送 `qwen3.8-omni-flash`，精准定位 `$#frame@2s` 画面中的微信号拦截。
 
 ---
 
@@ -118,9 +136,10 @@ uvicorn app.api.main:app --reload
 
 ```bash
 cp .env.example .env
-# 国内阿里云服务器可在 .env 开启加速源：
+# 国内阿里云服务器可在 .env 开启加速源与本地 ONNX OCR：
 # APT_MIRROR=mirrors.cloud.aliyuncs.com  (或 mirrors.aliyun.com)
 # PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple
+# ENABLE_OCR=true
 
 # 1. 轻享单容器模式（内置 FFmpeg + SQLite + 内存双队列）
 docker compose --profile lite up -d --build
@@ -130,6 +149,18 @@ docker compose --profile prod --profile ui up -d --build
 
 # 3. 按需水平扩容视频重任务 Worker
 docker compose --profile prod up -d --scale worker-heavy=2
+```
+
+### 方式 3：业务系统 3 行代码极速接入（Python / JS SDK）
+
+在 Web 控制台「🔑 多租户接入 & 3行SDK」页签自助签发租户 API Key 后即可接入：
+
+```python
+from sdk.python.openguard_sdk import OpenGuardClient
+
+og = OpenGuardClient("http://127.0.0.1:8000", api_key="og_live_xxx")
+res = og.moderate_sync("测试评论内容")  # 先审后发，实测 5~18ms 返回
+job = og.moderate_async({"video_url": "https://your-oss/clip.mp4"}, queue="audit.heavy")  # OSS 远程视频异步审完自动 Webhook 回调
 ```
 
 ---
@@ -159,18 +190,21 @@ class MyCustomDetector(BaseDetector):
 ```text
 open-guard/
 ├── app/
-│   ├── api/            # FastAPI 网关、多租户鉴权与令牌桶限流、核心 REST & /metrics 接口
-│   ├── core/           # 资产树模型、AC自动机、6步抗对抗、dHash、TTL-LRU缓存、Prometheus指标、Webhook、流水线
-│   ├── unpackers/      # 全模态递归拆包插件 (JSON / 文本 / CSV / PDF / 图片GIF / 音频 / 视频去重 / OCR / ASR)
-│   ├── detectors/      # L0 (AC词库 / 双层指纹黑库 / 域名) & L2 (多模态 VLM)
+│   ├── api/            # FastAPI 网关、动态多租户 API Key 鉴权与独立令牌桶限流、REST & /metrics 接口
+│   ├── core/           # 资产树、AC自动机、6步抗对抗、dHash、TTL-LRU缓存、临时目录清理、Prometheus指标、Webhook、流水线
+│   ├── unpackers/      # 全模态递归拆包 (JSON / 文本 / 防SSRF远程OSS URL / CSV / PDF / 图片GIF / 音频 / 视频去重 / OCR / ASR)
+│   ├── detectors/      # L0 (AC词库 / 双层指纹黑库 / 域名) + L1 (轻量语义实体分类 / 图像二维码检测) + L2 (多模态 VLM)
 │   ├── policies/       # 跨模态组合风控与场景阈值策略引擎
+│   ├── demo/           # 自动化社区联动演示后端（/demo 发帖/评论/HMAC Webhook 自动上下架/流量回捞）
 │   ├── mq/             # 队列抽象层 (InMemory 双队列 & Apache Kafka KRaft 含异组广播热同步)
 │   ├── workers/        # 独立分布式 Worker 进程入口 (python -m app.workers.runner)
-│   ├── storage/        # 仓储抽象层 (SQLite & PostgreSQL JSONB 含规则审计历史)
-│   └── web/            # 零构建现代化 Web 审核工作台
+│   ├── storage/        # 仓储抽象层 (SQLite & PostgreSQL JSONB + psycopg_pool 连接池 + 租户与规则审计表)
+│   └── web/            # 零构建 Web 审核工作台 (index.html) & 自动化社区演示页 (demo.html)
+├── sdk/                # 极简 3 行接入客户端 SDK (Python & JavaScript/Node 18+ ESM)
+├── eval/               # 120 条多场景标注评测集 (benchmark_dataset.jsonl)
 ├── configs/            # 合规示例规则配置 (rules.example.json)
-├── examples/           # 分步演示脚本与 AC 自动机压测脚本
-├── tests/              # 全量单元测试、API、分布式同步与数据飞轮测试
+├── examples/           # 演示脚本、L0 AC 压测、120 样本消融评测、云端端到端压测脚本
+├── tests/              # 50 项单元与集成测试（覆盖 L0/L1/L2、分布式同步、SSRF、多租户 SDK 与 Webhook 闭环）
 ├── Dockerfile
 └── docker-compose.yml  # 支持 --profile lite / prod / ui 与 --scale 水平扩容
 ```
